@@ -24,6 +24,30 @@ function fmtDate(d) {
 function albumLink(code) {
   return location.origin + location.pathname + "#/album/" + encodeURIComponent(code);
 }
+function isNarrowScreen() {
+  try { return !!(window.matchMedia && window.matchMedia("(max-width: 640px)").matches); } catch (e) { return false; }
+}
+/* Smaller, faster variants for slow connections. Only Unsplash URLs are
+   rewritten (their w=/q= params); every other URL (Supabase public storage,
+   admin-added URLs) passes through untouched. Full-size originals are still
+   used for the lightbox and downloads. */
+function imgUrl(url, width) {
+  if (!url) return url || "";
+  if (url.indexOf("images.unsplash.com") === -1) return url;
+  var w = width || 1200;
+  var q = w <= 900 ? 70 : 80;
+  var out = url;
+  if (/[?&]w=\d+/.test(out)) out = out.replace(/([?&]w=)\d+/, "$1" + w);
+  else out += (out.indexOf("?") === -1 ? "?w=" : "&w=") + w;
+  if (/[?&]q=\d+/.test(out)) out = out.replace(/([?&]q=)\d+/, "$1" + q);
+  else out += "&q=" + q;
+  return out;
+}
+function shareOrCopy(text, btn) {
+  if (navigator.share) {
+    navigator.share({ title: "Evergreen Photography", url: text }).catch(function () { copyText(text, btn); });
+  } else { copyText(text, btn); }
+}
 function heartSvg() {
   return '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M12 20.5C7 16.5 3.5 13.2 3.5 9.6 3.5 7 5.4 5 7.9 5c1.6 0 3.2.9 4.1 2.3C12.9 5.9 14.5 5 16.1 5c2.5 0 4.4 2 4.4 4.6 0 3.6-3.5 6.9-8.5 10.9z"/></svg>';
 }
@@ -32,9 +56,21 @@ function downloadSvg() {
 }
 function copyText(text, btn) {
   function done() { if (btn) { var o = btn.textContent; btn.textContent = "Copied"; setTimeout(function () { btn.textContent = o; }, 1600); } }
+  function fallback() {
+    // No popups: some in-app browsers (WhatsApp) block window.prompt.
+    try {
+      var ta = document.createElement("textarea");
+      ta.value = text; ta.setAttribute("readonly", ""); ta.style.position = "fixed"; ta.style.opacity = "0";
+      document.body.appendChild(ta); ta.select();
+      var ok = document.execCommand && document.execCommand("copy");
+      ta.remove();
+      if (ok) { done(); return; }
+    } catch (e) {}
+    if (btn) { var o2 = btn.textContent; btn.textContent = text; setTimeout(function () { btn.textContent = o2; }, 4000); }
+  }
   if (navigator.clipboard && navigator.clipboard.writeText) {
-    navigator.clipboard.writeText(text).then(done, function () { window.prompt("Copy this link:", text); });
-  } else { window.prompt("Copy this link:", text); }
+    navigator.clipboard.writeText(text).then(done, fallback);
+  } else { fallback(); }
 }
 function downloadOne(url) {
   var a = document.createElement("a");
@@ -144,7 +180,7 @@ function renderHome() {
         var el = document.querySelector('[data-cover-for="' + a.id + '"]');
         if (!el || !photos.length) return;
         var cover = photos.filter(function (p) { return p.is_cover; })[0] || photos[0];
-        if (cover && cover.external_url) el.innerHTML = '<img src="' + esc(cover.external_url) + '" alt="">';
+        if (cover && cover.external_url) el.innerHTML = '<img src="' + esc(imgUrl(cover.external_url, 600)) + '" alt="" loading="lazy" decoding="async">';
       }).catch(function () {});
     });
   }).catch(function (err) {
@@ -181,12 +217,24 @@ function renderAlbum(code) {
 
 function renderGate(album, flagKey) {
   app.innerHTML =
-    '<div class="gate"><div class="kicker" style="letter-spacing:.3em;text-transform:uppercase;font-size:.72rem;color:var(--gold)">Private album</div>' +
+    '<div class="gate-wrap"><div class="gate"><div class="gate-brand">Evergreen <em>Photography</em></div>' +
+    '<div class="kicker" style="letter-spacing:.3em;text-transform:uppercase;font-size:.75rem;color:var(--gold)">Private album</div>' +
     '<h2>' + esc(album.title) + '</h2><p>This album is protected with a password. Mr. William will have sent it with your link.</p>' +
     '<form id="gate-form"><div class="field"><label for="gate-pass">Album password</label>' +
-    '<input id="gate-pass" type="password" autocomplete="off" required></div>' +
-    '<button class="btn" type="submit" style="width:100%">Open album</button>' +
-    '<div id="gate-error"></div></form></div>';
+    '<div class="gate-pass-row"><input id="gate-pass" type="password" autocomplete="current-password" autocapitalize="off" spellcheck="false" required>' +
+    '<button type="button" class="gate-toggle" id="gate-toggle" aria-label="Show password" aria-pressed="false">Show</button></div></div>' +
+    '<button class="btn gate-submit" type="submit">Open album</button>' +
+    '<div id="gate-error" aria-live="polite"></div></form></div></div>';
+  var gatePass = document.getElementById("gate-pass");
+  var gateToggle = document.getElementById("gate-toggle");
+  gateToggle.addEventListener("click", function () {
+    var show = gatePass.type === "password";
+    gatePass.type = show ? "text" : "password";
+    gateToggle.textContent = show ? "Hide" : "Show";
+    gateToggle.setAttribute("aria-label", show ? "Hide password" : "Show password");
+    gateToggle.setAttribute("aria-pressed", show ? "true" : "false");
+    gatePass.focus();
+  });
   document.getElementById("gate-form").addEventListener("submit", function (e) {
     e.preventDefault();
     var pw = document.getElementById("gate-pass").value;
@@ -257,9 +305,10 @@ function buildAlbumView(album, chapters, photos, project, container, opts) {
 
   var state = { page: 0, mode: "book", faved: {} };
 
-  function photoFigure(p, cls) {
+  function photoFigure(p, cls, width) {
+    var w = width || (isNarrowScreen() ? 900 : 1200);
     return '<figure class="photo ' + (cls || "") + '">' +
-      '<img src="' + esc(p.external_url || "") + '" alt="' + esc(p.caption || "") + '" loading="lazy" data-lightbox="' + esc(p.id) + '">' +
+      '<img src="' + esc(imgUrl(p.external_url || "", w)) + '" alt="' + esc(p.caption || "") + '" loading="lazy" decoding="async" data-lightbox="' + esc(p.id) + '">' +
       '<figcaption><span>' + esc(p.caption || "") + '</span><span class="photo-actions">' +
       '<button type="button" class="icon-btn" data-fav="' + esc(p.id) + '" aria-label="Save as favourite" title="Favourite">' + heartSvg() + '</button>' +
       '<button type="button" class="icon-btn" data-dl="' + esc(p.id) + '" aria-label="Download this photo" title="Download">' + downloadSvg() + '</button>' +
@@ -270,15 +319,17 @@ function buildAlbumView(album, chapters, photos, project, container, opts) {
     var pg = pages[state.page];
     var html = "";
     if (pg.type === "cover") {
-      html = '<div class="cover">' + (cover ? '<img class="cover-img" src="' + esc(cover.external_url || "") + '" alt="">' : '') +
-        '<div class="cover-shade"><div class="kicker">Evergreen Photography presents</div><h1>' + esc(album.title) + '</h1>' +
+      var coverSrc = cover ? imgUrl(cover.external_url || "", isNarrowScreen() ? 900 : 1600) : "";
+      html = '<div class="cover">' + (cover ? '<img class="cover-img" src="' + esc(coverSrc) + '" alt="" fetchpriority="high" decoding="async">' : '') +
+        '<div class="cover-shade"><div class="cover-bottom"><div class="kicker">Evergreen Photography presents</div><h1>' + esc(album.title) + '</h1>' +
         (project.event_date ? '<div class="cover-date">' + fmtDate(project.event_date) + (project.location ? ' · ' + esc(project.location) : '') + '</div>' : '') +
         '<div class="cover-credit">Photography by Mr. William</div>' +
-        '<button class="btn" id="open-album-btn" type="button">Open Album</button></div></div>';
+        '<button class="btn" id="open-album-btn" type="button">Open Album</button>' +
+        '<div class="cover-hint" aria-hidden="true"><span class="cover-hint-arrow">&#8595;</span> Swipe to turn the page</div></div></div></div>';
     } else if (pg.type === "writeup") {
       html = '<div class="page-inner writeup-page"><div class="kicker">The Story</div><h2>' + esc(album.title) + '</h2>' +
         album.write_up.split(/\n+/).filter(Boolean).map(function (para) { return '<p>' + esc(para) + '</p>'; }).join("") +
-        (cover ? '<img src="' + esc(cover.external_url || "") + '" alt="">' : '') + '</div>';
+        (cover ? '<img src="' + esc(imgUrl(cover.external_url || "", 900)) + '" alt="" loading="lazy" decoding="async">' : '') + '</div>';
     } else if (pg.type === "thanks") {
       html = '<div class="page-inner thankyou-page"><div class="kicker" style="letter-spacing:.3em;text-transform:uppercase;font-size:.72rem;color:var(--gold)">With thanks</div>' +
         '<h2>Thank You</h2><p class="note-text">' + esc(album.thank_you_note || "Thank you for trusting Evergreen Photography with your memories. It was a pleasure to photograph your day.") + '</p>' +
@@ -291,8 +342,9 @@ function buildAlbumView(album, chapters, photos, project, container, opts) {
     } else {
       var head = pg.chapterFirst ? '<div class="chapter-head"><div class="rule"></div><h2>' + esc(pg.chapter) + '</h2><p>Chapter</p></div>' : "";
       var cls = pg.type === "hero" ? "layout-hero" : (pg.type === "pair" ? "layout-pair" : "layout-collage");
+      var pageW = pg.type === "hero" ? (isNarrowScreen() ? 900 : 1200) : 900;
       html = '<div class="page-inner">' + head + '<div class="' + cls + '">' +
-        pg.photos.map(function (p) { return photoFigure(p, "tile"); }).join("") + '</div></div>';
+        pg.photos.map(function (p) { return photoFigure(p, "tile", pageW); }).join("") + '</div></div>';
     }
     q("#album-body").innerHTML = html;
     q("#page-count").textContent = "Page " + (state.page + 1) + " of " + pages.length;
@@ -323,7 +375,7 @@ function buildAlbumView(album, chapters, photos, project, container, opts) {
   function renderGrid() {
     q("#album-body").innerHTML = groups.map(function (g) {
       return '<div class="grid-chapter"><h3>' + esc(g.title) + '</h3><div class="grid-photos">' +
-        g.photos.map(function (p) { return photoFigure(p); }).join("") + '</div></div>';
+        g.photos.map(function (p) { return photoFigure(p, "", 600); }).join("") + '</div></div>';
     }).join("") || '<div class="empty">No photos in this album yet.</div>';
     q("#page-count").textContent = photos.length + " photos";
     wirePhotoActions();
@@ -372,9 +424,27 @@ function buildAlbumView(album, chapters, photos, project, container, opts) {
     '<div class="book-nav" id="book-nav"><button class="btn ghost small" id="prev-btn" type="button">Previous</button>' +
     '<span class="page-count" id="page-count"></span><button class="btn ghost small" id="next-btn" type="button">Next</button></div>';
 
-  q("#copy-link-btn").addEventListener("click", function () { copyText(albumLink(album.album_code), this); });
+  q("#copy-link-btn").addEventListener("click", function () { shareOrCopy(albumLink(album.album_code), this); });
   q("#prev-btn").addEventListener("click", function () { if (state.page > 0) { state.page--; renderPage(); scrollTop(); } });
   q("#next-btn").addEventListener("click", function () { if (state.page < pages.length - 1) { state.page++; renderPage(); scrollTop(); } });
+  // Swipe left/right turns book pages (buttons still work; grid mode has no paging).
+  (function () {
+    var body = q("#album-body"); if (!body) return;
+    var sx = 0, sy = 0, tracking = false;
+    body.addEventListener("touchstart", function (e) {
+      if (state.mode !== "book" || !e.touches.length) return;
+      sx = e.touches[0].clientX; sy = e.touches[0].clientY; tracking = true;
+    }, { passive: true });
+    body.addEventListener("touchend", function (e) {
+      if (!tracking || state.mode !== "book") { tracking = false; return; }
+      tracking = false;
+      var t = e.changedTouches && e.changedTouches[0]; if (!t) return;
+      var dx = t.clientX - sx, dy = t.clientY - sy;
+      if (Math.abs(dx) < 48 || Math.abs(dx) < Math.abs(dy) * 1.4) return;
+      if (dx < 0 && state.page < pages.length - 1) { state.page++; renderPage(); scrollTop(); }
+      else if (dx > 0 && state.page > 0) { state.page--; renderPage(); scrollTop(); }
+    }, { passive: true });
+  })();
   Array.prototype.forEach.call(qa(".mode-switch button"), function (b) {
     b.addEventListener("click", function () { setMode(b.getAttribute("data-mode")); });
   });
@@ -406,7 +476,7 @@ function openLightbox(photos, startId) {
   var el = overlayShell("");
   function show() {
     var p = list[idx]; if (!p) return;
-    el.querySelector("img.stage").src = p.external_url;
+    el.querySelector("img.stage").src = p.external_url; // lightbox always gets the full-size original
     el.querySelector(".caption").textContent = p.caption || "";
     el.querySelector(".story-progress").textContent = (idx + 1) + " / " + list.length;
     el.querySelector('[data-ov="dl"]').onclick = function () { downloadOne(p.external_url); };
@@ -417,6 +487,20 @@ function openLightbox(photos, startId) {
   el.querySelector('[data-ov="close"]').onclick = closeOverlay;
   el.querySelector('[data-ov="prev"]').onclick = function () { idx = (idx - 1 + list.length) % list.length; show(); };
   el.querySelector('[data-ov="next"]').onclick = function () { idx = (idx + 1) % list.length; show(); };
+  // Touch: swipe down closes, swipe left/right moves between photos.
+  var sx = 0, sy = 0;
+  el.addEventListener("touchstart", function (e) {
+    if (!e.touches.length) return;
+    sx = e.touches[0].clientX; sy = e.touches[0].clientY;
+  }, { passive: true });
+  el.addEventListener("touchend", function (e) {
+    var t = e.changedTouches && e.changedTouches[0]; if (!t) return;
+    var dx = t.clientX - sx, dy = t.clientY - sy;
+    if (dy > 70 && Math.abs(dy) > Math.abs(dx)) { closeOverlay(); return; }
+    if (Math.abs(dx) > 48 && Math.abs(dx) > Math.abs(dy) * 1.4) {
+      idx = dx < 0 ? (idx + 1) % list.length : (idx - 1 + list.length) % list.length; show();
+    }
+  }, { passive: true });
   show();
 }
 
@@ -426,9 +510,16 @@ function openStory(photos) {
   var idx = 0, paused = false;
   var el = overlayShell("");
   el.querySelector('[data-ov="fav"]').textContent = "Pause";
+  // Tap zones: left third = previous, right third = next. The centre stays
+  // clear so the photo itself is never a surprise button.
+  var zonePrev = document.createElement("button");
+  zonePrev.type = "button"; zonePrev.className = "story-zone prev"; zonePrev.setAttribute("aria-label", "Previous photo");
+  var zoneNext = document.createElement("button");
+  zoneNext.type = "button"; zoneNext.className = "story-zone next"; zoneNext.setAttribute("aria-label", "Next photo");
+  el.appendChild(zonePrev); el.appendChild(zoneNext);
   function show() {
     var p = list[idx];
-    el.querySelector("img.stage").src = p.external_url;
+    el.querySelector("img.stage").src = imgUrl(p.external_url, isNarrowScreen() ? 900 : 1200);
     el.querySelector(".caption").textContent = p.caption || "";
     el.querySelector(".story-progress").textContent = "Story · " + (idx + 1) + " / " + list.length + (paused ? " · Paused" : "");
   }
@@ -438,6 +529,8 @@ function openStory(photos) {
   el.querySelector('[data-ov="close"]').onclick = closeOverlay;
   el.querySelector('[data-ov="prev"]').onclick = function () { idx = (idx - 1 + list.length) % list.length; show(); };
   el.querySelector('[data-ov="next"]').onclick = function () { advance(); };
+  zonePrev.onclick = function () { idx = (idx - 1 + list.length) % list.length; show(); };
+  zoneNext.onclick = function () { advance(); };
   el.querySelector('[data-ov="fav"]').onclick = function (e) { paused = !paused; e.target.textContent = paused ? "Play" : "Pause"; show(); };
   el.querySelector('[data-ov="dl"]').onclick = function () { downloadOne(list[idx].external_url); };
   show();
