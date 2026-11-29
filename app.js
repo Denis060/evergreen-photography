@@ -134,6 +134,7 @@ function route() {
   var hash = location.hash || "#/";
   var mAlbum = hash.match(/^#\/album\/(.+)$/);
   document.body.classList.toggle("admin-mode", hash.indexOf("#/admin") === 0);
+  document.body.classList.toggle("immersive", hash.indexOf("#/album") === 0 || hash.indexOf("#/admin") === 0);
   if (mAlbum) { renderAlbum(decodeURIComponent(mAlbum[1])); }
   else if (hash.indexOf("#/admin") === 0) { renderAdmin(); }
   else { renderHome(); }
@@ -338,7 +339,7 @@ function buildAlbumView(album, chapters, photos, project, container, opts) {
         '<form id="note-form" class="note-form"><h3>Leave a note for Mr. William</h3>' +
         '<div class="field"><label for="note-name">Your name</label><input id="note-name" type="text"></div>' +
         '<div class="field"><label for="note-text">Your note</label><textarea id="note-text" rows="3" required></textarea></div>' +
-        '<button class="btn small" type="submit">Send note</button><div id="note-result"></div></form></div>';
+        '<button class="btn ghost small" type="submit">Send note</button><div id="note-result"></div></form></div>';
     } else {
       var head = pg.chapterFirst ? '<div class="chapter-head"><div class="rule"></div><h2>' + esc(pg.chapter) + '</h2><p>Chapter</p></div>' : "";
       var cls = pg.type === "hero" ? "layout-hero" : (pg.type === "pair" ? "layout-pair" : "layout-collage");
@@ -417,12 +418,12 @@ function buildAlbumView(album, chapters, photos, project, container, opts) {
 
   container.innerHTML =
     '<div class="album-topbar"><span class="album-name">' + esc(album.title) + '</span>' +
-    '<div class="mode-switch"><button type="button" data-mode="book" class="active">Book</button>' +
+    '<div class="album-controls"><div class="mode-switch album-modes"><button type="button" data-mode="book" class="active">Book</button>' +
     '<button type="button" data-mode="grid">Grid</button><button type="button" data-mode="story">Story</button></div>' +
-    '<button class="btn ghost small" id="copy-link-btn" type="button">Copy Link</button></div>' +
+    '<button class="share-btn" id="copy-link-btn" type="button">Share</button></div></div>' +
     '<div id="album-body"></div>' +
-    '<div class="book-nav" id="book-nav"><button class="btn ghost small" id="prev-btn" type="button">Previous</button>' +
-    '<span class="page-count" id="page-count"></span><button class="btn ghost small" id="next-btn" type="button">Next</button></div>';
+    '<div class="book-nav" id="book-nav"><button class="page-btn" id="prev-btn" type="button">Previous</button>' +
+    '<span class="page-count" id="page-count"></span><button class="page-btn" id="next-btn" type="button">Next</button></div>';
 
   q("#copy-link-btn").addEventListener("click", function () { shareOrCopy(albumLink(album.album_code), this); });
   q("#prev-btn").addEventListener("click", function () { if (state.page > 0) { state.page--; renderPage(); scrollTop(); } });
