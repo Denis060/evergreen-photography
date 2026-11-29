@@ -269,6 +269,119 @@ function renderGate(album, flagKey) {
   });
 }
 
+/* ----- book layouts: the six page templates -----
+   A saved design lives on albums.book_layout as
+   [{layout:"pair-portrait", photos:["<photo-id>", ...]}, ...] and covers
+   photo pages only; cover, write-up and thank-you stay system pages.
+   Slots have fixed shapes per template; photos cover-crop into them. */
+var BOOK_LAYOUTS = {
+  "full-landscape": { name: "Full landscape", slots: 1 },
+  "full-portrait": { name: "Full portrait", slots: 1 },
+  "pair-portrait": { name: "Pair · Portrait", slots: 2 },
+  "pair-landscape": { name: "Pair · Landscape", slots: 2 },
+  "hero-mix": { name: "Hero + Two", slots: 3 },
+  "trio": { name: "Trio", slots: 3 }
+};
+var BOOK_LAYOUT_ORDER = ["full-landscape", "full-portrait", "pair-portrait", "pair-landscape", "hero-mix", "trio"];
+/* Shape of each slot, for the designer's crop warnings. "any" never warns. */
+var BOOK_SLOT_SHAPES = {
+  "full-landscape": ["wide"],
+  "full-portrait": ["tall"],
+  "pair-portrait": ["tall", "tall"],
+  "pair-landscape": ["wide", "wide"],
+  "hero-mix": ["wide", "any", "any"],
+  "trio": ["tall", "wide", "wide"]
+};
+function photoOrientation(p) {
+  return (p && p.width && p.height && p.height > p.width) ? "portrait" : "landscape";
+}
+function slotMismatch(layout, slotIdx, photo) {
+  var shape = (BOOK_SLOT_SHAPES[layout] || [])[slotIdx];
+  if (!shape || shape === "any" || !photo) return false;
+  var o = photoOrientation(photo);
+  return (shape === "wide" && o === "portrait") || (shape === "tall" && o === "landscape");
+}
+
+/* Resolve a saved book_layout into client book pages. Returns null when
+   there is no saved design (the caller then auto-groups as before). Ids
+   that no longer resolve to a visible photo are skipped, and a page with
+   no photos left is skipped entirely. A chapter divider opens a layout
+   page when its first photo's chapter differs from the previous page's. */
+function resolveLayoutPages(album, chapters, photos) {
+  var raw = album.book_layout;
+  if (!Array.isArray(raw) || !raw.length) return null;
+  var byId = {};
+  photos.forEach(function (p) { byId[p.id] = p; });
+  var chapTitle = {};
+  (chapters || []).forEach(function (c) { chapTitle[c.id] = c.title; });
+  function chapterOf(p) { return (p.chapter_id && chapTitle[p.chapter_id]) || "The Album"; }
+  var out = [], prevChapter = null;
+  raw.forEach(function (entry) {
+    if (!entry || !BOOK_LAYOUTS[entry.layout] || !Array.isArray(entry.photos)) return;
+    var resolved = entry.photos.map(function (id) { return byId[id]; }).filter(Boolean);
+    if (!resolved.length) return;
+    var ch = chapterOf(resolved[0]);
+    out.push({ type: "layout", layout: entry.layout, photos: resolved, chapter: ch, chapterFirst: ch !== prevChapter });
+    prevChapter = ch;
+  });
+  return out;
+}
+
+/* Auto-design: group visible photos (in sort order) into layout pages.
+   Rules, applied per chapter run so a page never mixes chapters:
+   - two consecutive portraits -> pair-portrait; a lone portrait -> full-portrait
+   - the first landscape of a chapter, when at least two more photos follow
+     in the run -> hero-mix (the chapter's feature page)
+   - two consecutive landscapes -> pair-landscape; a lone landscape -> full-landscape
+   - exactly three photos left in the run with mixed orientations -> trio
+     when a portrait leads (it takes the tall slot), or hero-mix when a
+     landscape leads and it is the chapter's first landscape
+   Square photos count as landscape. Deterministic: same input, same book. */
+function autoDesignBook(photos, chapters) {
+  var runs = [], byChapter = {}, loose = [];
+  (chapters || []).forEach(function (c) { byChapter[c.id] = []; });
+  (photos || []).forEach(function (p) {
+    if (p.chapter_id && byChapter[p.chapter_id]) byChapter[p.chapter_id].push(p);
+    else loose.push(p);
+  });
+  (chapters || []).forEach(function (c) { if (byChapter[c.id].length) runs.push(byChapter[c.id]); });
+  if (loose.length) runs.push(loose);
+  if (!runs.length && photos && photos.length) runs = [photos.slice()];
+  var pages = [];
+  runs.forEach(function (run) { designRun(run, pages); });
+  return pages;
+}
+function designRun(run, pages) {
+  var i = 0, firstLandscape = true;
+  function ids(list) { return list.map(function (p) { return p.id; }); }
+  while (i < run.length) {
+    var rem = run.length - i;
+    if (rem === 3) {
+      var os = [photoOrientation(run[i]), photoOrientation(run[i + 1]), photoOrientation(run[i + 2])];
+      var mixed = os.indexOf("portrait") !== -1 && os.indexOf("landscape") !== -1;
+      if (mixed && os[0] === "portrait") {
+        pages.push({ layout: "trio", photos: ids(run.slice(i, i + 3)) }); i += 3; continue;
+      }
+      if (mixed && os[0] === "landscape" && firstLandscape) {
+        pages.push({ layout: "hero-mix", photos: ids(run.slice(i, i + 3)) }); firstLandscape = false; i += 3; continue;
+      }
+    }
+    if (photoOrientation(run[i]) === "portrait") {
+      if (rem >= 2 && photoOrientation(run[i + 1]) === "portrait") {
+        pages.push({ layout: "pair-portrait", photos: ids(run.slice(i, i + 2)) }); i += 2;
+      } else {
+        pages.push({ layout: "full-portrait", photos: [run[i].id] }); i += 1;
+      }
+    } else if (firstLandscape && rem >= 3) {
+      pages.push({ layout: "hero-mix", photos: ids(run.slice(i, i + 3)) }); firstLandscape = false; i += 3;
+    } else if (rem >= 2 && photoOrientation(run[i + 1]) === "landscape") {
+      pages.push({ layout: "pair-landscape", photos: ids(run.slice(i, i + 2)) }); firstLandscape = false; i += 2;
+    } else {
+      pages.push({ layout: "full-landscape", photos: [run[i].id] }); firstLandscape = false; i += 1;
+    }
+  }
+}
+
 function loadAlbumContent(album) { return loadAlbumData(album, app, {}); }
 
 function loadAlbumData(album, container, opts) {
@@ -310,19 +423,26 @@ function buildAlbumView(album, chapters, photos, project, container, opts) {
   if (restPhotos.length) groups.push({ title: "The Album", photos: restPhotos });
   if (!groups.length && photos.length) groups = [{ title: "The Album", photos: photos }];
 
-  // Build book pages: cover, write-up, designed photo pages, thank-you.
+  // Build book pages: cover, write-up, photo pages, thank-you. When the
+  // admin saved a book design, the photo pages follow it exactly; with no
+  // saved design they auto-group by chapter, as before.
   var pages = [];
   pages.push({ type: "cover" });
   if (album.write_up) pages.push({ type: "writeup" });
-  groups.forEach(function (g) {
-    var i = 0, pattern = [1, 2, 3, 2, 4, 1, 3]; var pi = 0; var first = true;
-    while (i < g.photos.length) {
-      var n = pattern[pi % pattern.length]; pi++;
-      var slice = g.photos.slice(i, i + n); i += slice.length;
-      pages.push({ type: slice.length === 1 ? "hero" : (slice.length === 2 ? "pair" : "collage"), photos: slice, chapter: g.title, chapterFirst: first });
-      first = false;
-    }
-  });
+  var designedPages = resolveLayoutPages(album, chapters, photos);
+  if (designedPages) {
+    pages = pages.concat(designedPages);
+  } else {
+    groups.forEach(function (g) {
+      var i = 0, pattern = [1, 2, 3, 2, 4, 1, 3]; var pi = 0; var first = true;
+      while (i < g.photos.length) {
+        var n = pattern[pi % pattern.length]; pi++;
+        var slice = g.photos.slice(i, i + n); i += slice.length;
+        pages.push({ type: slice.length === 1 ? "hero" : (slice.length === 2 ? "pair" : "collage"), photos: slice, chapter: g.title, chapterFirst: first });
+        first = false;
+      }
+    });
+  }
   pages.push({ type: "thanks" });
 
   var state = { page: 0, mode: "book", faved: {} };
@@ -344,7 +464,7 @@ function buildAlbumView(album, chapters, photos, project, container, opts) {
     if (pg.type === "cover") return cover && cover.external_url ? [imgUrl(cover.external_url, isNarrowScreen() ? 900 : 1600)] : [];
     if (pg.type === "writeup") return cover && cover.external_url ? [imgUrl(cover.external_url, 900)] : [];
     if (pg.type === "thanks") return [];
-    var w = pg.type === "hero" ? (isNarrowScreen() ? 900 : 1200) : 900;
+    var w = (pg.type === "hero" || (pg.type === "layout" && pg.layout === "full-landscape")) ? (isNarrowScreen() ? 900 : 1200) : 900;
     return pg.photos.map(function (p) { return imgUrl(p.external_url || "", w); }).filter(Boolean);
   }
   /* ----- the photo book -----
@@ -441,6 +561,11 @@ function buildAlbumView(album, chapters, photos, project, container, opts) {
         '<div class="field"><label for="note-name">Your name</label><input id="note-name" type="text"></div>' +
         '<div class="field"><label for="note-text">Your note</label><textarea id="note-text" rows="3" required></textarea></div>' +
         '<button class="text-action" type="submit">Send note</button><div id="note-result"></div></form></div>';
+    } else if (pg.type === "layout") {
+      var lhead = pg.chapterFirst ? '<div class="chapter-head"><div class="rule"></div><h2>' + esc(pg.chapter) + '</h2><p>Chapter</p></div>' : "";
+      var lw = pg.layout === "full-landscape" ? (isNarrowScreen() ? 900 : 1200) : 900;
+      html = '<div class="page-inner">' + lhead + '<div class="bl bl-' + pg.layout + '">' +
+        pg.photos.map(function (p, i) { return photoFigure(p, "slot slot-" + i, lw); }).join("") + '</div></div>';
     } else {
       var head = pg.chapterFirst ? '<div class="chapter-head"><div class="rule"></div><h2>' + esc(pg.chapter) + '</h2><p>Chapter</p></div>' : "";
       var cls = pg.type === "hero" ? "layout-hero" : (pg.type === "pair" ? "layout-pair" : "layout-collage");
@@ -846,7 +971,7 @@ function renderAdminShell() {
       '<nav class="side-nav">' +
         navBtn("dashboard", "Dashboard") + navBtn("projects", "Projects") + navBtn("albums", "Albums") +
         (proj ? '<div class="side-proj"><div class="side-proj-name">' + esc(proj.client_name) + '</div>' +
-          secBtn("photos", "Photos") + secBtn("preview", "Preview") + secBtn("share", "Share") + '</div>' : "") +
+          secBtn("photos", "Photos") + secBtn("book", "Book") + secBtn("preview", "Preview") + secBtn("share", "Share") + '</div>' : "") +
       '</nav>' +
       '<div class="side-foot">' +
         '<button type="button" class="side-nav-btn" id="side-theme">Theme: ' + (document.documentElement.getAttribute("data-theme") === "dark" ? "Dark" : "Light") + '</button>' +
@@ -997,9 +1122,9 @@ function renderProjectView(main) {
   if (!adminAlbum() || adminAlbum().project_id !== proj.id) adminUI.albumId = mine.length ? mine[0].id : null;
   var album = adminAlbum();
 
-  var tabs = ["photos", "preview", "share"].map(function (sec) {
+  var tabs = ["photos", "book", "preview", "share"].map(function (sec) {
     return '<button type="button" class="' + (adminUI.section === sec ? "active" : "") + '" data-tab="' + sec + '">' +
-      (sec === "photos" ? "Photos" : sec === "preview" ? "Preview" : "Share") + '</button>';
+      (sec === "photos" ? "Photos" : sec === "book" ? "Book" : sec === "preview" ? "Preview" : "Share") + '</button>';
   }).join("");
 
   main.innerHTML =
@@ -1037,7 +1162,238 @@ function renderProjectView(main) {
   var section = document.getElementById("project-section");
   if (adminUI.section === "preview") renderPreviewSection(section, proj, album);
   else if (adminUI.section === "share") renderShareSection(section, proj, album);
+  else if (adminUI.section === "book") renderBookSection(section, proj, album);
   else renderPhotosSection(section, proj, album);
+}
+
+/* ----- Book Designer -----
+   The system auto-designs the book (autoDesignBook); here the admin edits
+   it page by page. The working copy lives in bookWork; nothing reaches
+   clients until "Save design" writes albums.book_layout. Entering the
+   section always restarts from the saved design (or the auto design). */
+var bookWork = null, bookSaved = null, bookDirty = false, bookPicker = null, bookChapters = [], bookAlbumId = null;
+
+function bookVisiblePhotos() { return adminPhotos.filter(function (p) { return !p.is_hidden; }); }
+function bookPhotoById(id) { return adminPhotos.filter(function (p) { return p.id === id; })[0] || null; }
+function bookPlacedMap() {
+  var map = {};
+  (bookWork || []).forEach(function (pg, i) { pg.photos.forEach(function (id) { map[id] = i + 1; }); });
+  return map;
+}
+function sanitizeBookLayout(raw, byId) {
+  if (!Array.isArray(raw) || !raw.length) return null;
+  var seen = {}, out = [];
+  raw.forEach(function (entry) {
+    if (!entry || !BOOK_LAYOUTS[entry.layout] || !Array.isArray(entry.photos)) return;
+    var ids = [];
+    entry.photos.forEach(function (id) {
+      if (byId[id] && !seen[id]) { seen[id] = 1; ids.push(id); }
+    });
+    out.push({ layout: entry.layout, photos: ids.slice(0, BOOK_LAYOUTS[entry.layout].slots) });
+  });
+  return out.length ? out : null;
+}
+function bookStatusText() {
+  if (bookSaved) return bookDirty ? "Unsaved changes · clients still see the saved design" : "Saved design · clients see exactly these pages";
+  return bookDirty ? "Auto-designed · not saved yet" : "Automatic · the book designs itself until you save a design";
+}
+function layoutDiagram(layout) {
+  switch (layout) {
+    case "full-landscape": return '<span class="dg dg-full-landscape"><i class="w"></i></span>';
+    case "full-portrait": return '<span class="dg dg-full-portrait"><i class="t"></i></span>';
+    case "pair-portrait": return '<span class="dg dg-pair-portrait"><i class="t"></i><i class="t"></i></span>';
+    case "pair-landscape": return '<span class="dg dg-pair-landscape"><i class="w"></i><i class="w"></i></span>';
+    case "hero-mix": return '<span class="dg dg-hero-mix"><i class="w"></i><span class="dg-row"><i></i><i></i></span></span>';
+    case "trio": return '<span class="dg dg-trio"><i class="t"></i><span class="dg-col"><i></i><i></i></span></span>';
+  }
+  return "";
+}
+
+function renderBookSection(section, proj, album) {
+  section.innerHTML = '<div class="admin-card"><h2>Book Designer</h2><p class="sub">Loading the book…</p></div>';
+  bookPicker = null;
+  Promise.all([
+    rest("photos?album_id=eq." + album.id + "&select=*&order=sort_order.asc", { token: adminToken() }),
+    rest("chapters?album_id=eq." + album.id + "&select=*&order=sort_order.asc", { token: adminToken() }).catch(function () { return []; })
+  ]).then(function (res) {
+    adminPhotos = res[0] || [];
+    bookChapters = res[1] || [];
+    var byId = {};
+    bookVisiblePhotos().forEach(function (p) { byId[p.id] = p; });
+    bookSaved = sanitizeBookLayout(album.book_layout, byId);
+    bookWork = bookSaved ? JSON.parse(JSON.stringify(bookSaved)) : autoDesignBook(bookVisiblePhotos(), bookChapters);
+    bookDirty = false;
+    bookAlbumId = album.id;
+    section.innerHTML = '<div id="book-designer"></div>';
+    wireBookDesigner(section, proj, album);
+    renderBookDesigner();
+  }).catch(function (err) {
+    section.innerHTML = '<div class="admin-card"><h2>Book Designer</h2><p class="error-text">The book could not be loaded: ' + esc(err.message) + '</p></div>';
+  });
+}
+
+function renderBookDesigner() {
+  var host = document.getElementById("book-designer");
+  if (!host || !bookWork) return;
+  var placed = bookPlacedMap();
+  var unplaced = bookVisiblePhotos().filter(function (p) { return !placed[p.id]; });
+  host.innerHTML =
+    '<div class="admin-card bd-head"><h2>Book Designer</h2>' +
+    '<p class="sub" id="bd-status">' + esc(bookStatusText()) + '</p>' +
+    '<p class="sub">Design the photo pages of this album. The cover, write-up and thank-you pages are added automatically, and Grid and Story always show every photo. Until you save a design, the book designs itself from the photo order.</p>' +
+    '<div class="bd-actions">' +
+      '<button type="button" class="btn ghost small" data-bd-autodesign>Auto-design</button>' +
+      '<button type="button" class="btn small" data-bd-save>Save design</button>' +
+      '<button type="button" class="btn ghost small" data-bd-useauto>Use automatic</button>' +
+    '</div><div id="bd-result"></div></div>' +
+    bookWork.map(function (pg, i) { return bookPageCard(pg, i); }).join("") +
+    '<div class="admin-card bd-unplaced"><h2>Not in the book</h2>' +
+    (unplaced.length
+      ? '<p class="sub">' + unplaced.length + (unplaced.length === 1 ? " photo is" : " photos are") + ' not placed on any page yet. Unplaced photos still appear to clients in the Grid and Story views.</p>' +
+        '<div class="bd-unplaced-grid">' + unplaced.map(function (p) {
+          return '<div class="bd-thumb">' + (p.external_url ? '<img src="' + esc(imgUrl(p.external_url, 300)) + '" alt="" loading="lazy">' : '<span class="bd-noimg">No image</span>') +
+            '<span class="bd-pick-badge">' + (photoOrientation(p) === "portrait" ? "Portrait" : "Landscape") + '</span></div>';
+        }).join("") + '</div>'
+      : '<p class="sub">Every photo is placed in the book.</p>') +
+    '</div>' +
+    '<div class="bd-addpage"><button type="button" class="btn ghost" data-bd-addpage>Add page</button></div>';
+}
+
+function bookPageCard(pg, idx) {
+  var total = bookWork.length, slots = BOOK_LAYOUTS[pg.layout].slots, slotHtml = "";
+  for (var s = 0; s < slots; s++) {
+    var p = pg.photos[s] ? bookPhotoById(pg.photos[s]) : null;
+    var picking = bookPicker && bookPicker.page === idx && bookPicker.slot === s;
+    if (p) {
+      slotHtml += '<div class="bd-slot slot-' + s + ' filled' + (picking ? " picking" : "") + '" data-bd-slot data-page="' + idx + '" data-slot="' + s + '">' +
+        '<div class="print-frame"><img src="' + esc(imgUrl(p.external_url || "", 400)) + '" alt="" loading="lazy"></div>' +
+        '<button type="button" class="bd-x" data-bd-remove data-page="' + idx + '" data-slot="' + s + '" aria-label="Remove this photo from the slot">&times;</button>' +
+        (slotMismatch(pg.layout, s, p) ? '<div class="bd-note">shape mismatch — it will crop</div>' : "") +
+        '</div>';
+    } else {
+      slotHtml += '<div class="bd-slot slot-' + s + ' empty' + (picking ? " picking" : "") + '" data-bd-slot data-page="' + idx + '" data-slot="' + s + '"><span class="bd-add">Add photo</span></div>';
+    }
+  }
+  var diagrams = BOOK_LAYOUT_ORDER.map(function (l) {
+    return '<button type="button" class="bd-diagram' + (l === pg.layout ? " active" : "") + '" data-bd-diagram data-page="' + idx + '" data-layout="' + l + '" title="' + BOOK_LAYOUTS[l].name + '" aria-label="Layout: ' + BOOK_LAYOUTS[l].name + '">' + layoutDiagram(l) + '</button>';
+  }).join("");
+  return '<div class="admin-card bd-page">' +
+    '<div class="bd-page-head"><span class="bd-page-num">Page ' + (idx + 1) + '</span>' +
+    '<span class="bd-layout-name">' + BOOK_LAYOUTS[pg.layout].name + '</span>' +
+    '<span class="bd-page-actions row-actions">' +
+      '<button type="button" data-bd-up="' + idx + '"' + (idx === 0 ? " disabled" : "") + '>Move up</button>' +
+      '<button type="button" data-bd-down="' + idx + '"' + (idx === total - 1 ? " disabled" : "") + '>Move down</button>' +
+      '<button type="button" data-bd-delpage="' + idx + '">Delete page</button>' +
+    '</span></div>' +
+    '<div class="bd-diagrams">' + diagrams + '</div>' +
+    '<div class="bl bl-' + pg.layout + ' bd-preview">' + slotHtml + '</div>' +
+    (bookPicker && bookPicker.page === idx ? bookPickerHtml(idx) : "") +
+    '</div>';
+}
+
+function bookPickerHtml(pageIdx) {
+  var placed = bookPlacedMap();
+  var target = bookWork[pageIdx];
+  var currentId = target && bookPicker.slot < target.photos.length ? target.photos[bookPicker.slot] : null;
+  return '<div class="bd-picker"><div class="bd-picker-head"><span>Choose a photo for page ' + (pageIdx + 1) + ', slot ' + (bookPicker.slot + 1) + '. Picking a photo that is already in the book moves it here.</span>' +
+    '<button type="button" class="bd-picker-close" data-bd-picker-close>Close</button></div>' +
+    '<div class="bd-picker-grid">' + bookVisiblePhotos().map(function (p) {
+      var where = placed[p.id];
+      var tag = p.id === currentId ? '<span class="bd-pick-used here">In this slot</span>'
+        : where ? '<span class="bd-pick-used">Page ' + where + '</span>' : "";
+      return '<button type="button" class="bd-pick" data-bd-pick="' + esc(p.id) + '">' +
+        (p.external_url ? '<img src="' + esc(imgUrl(p.external_url, 300)) + '" alt="" loading="lazy">' : '<span class="bd-noimg">No image</span>') +
+        '<span class="bd-pick-badge">' + (photoOrientation(p) === "portrait" ? "Portrait" : "Landscape") + '</span>' + tag + '</button>';
+    }).join("") + '</div></div>';
+}
+
+function bookAssign(pageIdx, slotIdx, photoId) {
+  bookWork.forEach(function (pg) {
+    var k = pg.photos.indexOf(photoId);
+    if (k !== -1) pg.photos.splice(k, 1);
+  });
+  var page = bookWork[pageIdx];
+  if (!page) return;
+  if (slotIdx < page.photos.length) page.photos[slotIdx] = photoId;
+  else page.photos.push(photoId);
+  bookDirty = true;
+}
+function bookRemoveSlot(pageIdx, slotIdx) {
+  var page = bookWork[pageIdx];
+  if (page && slotIdx < page.photos.length) { page.photos.splice(slotIdx, 1); bookDirty = true; }
+}
+function bookSetLayout(pageIdx, layout) {
+  var page = bookWork[pageIdx];
+  if (!page || !BOOK_LAYOUTS[layout] || page.layout === layout) return;
+  page.layout = layout;
+  page.photos = page.photos.slice(0, BOOK_LAYOUTS[layout].slots);
+  bookDirty = true;
+  if (bookPicker && bookPicker.page === pageIdx) bookPicker = null;
+}
+function bookMovePage(idx, dir) {
+  var j = idx + dir;
+  if (j < 0 || j >= bookWork.length) return;
+  var tmp = bookWork[idx]; bookWork[idx] = bookWork[j]; bookWork[j] = tmp;
+  bookDirty = true;
+  bookPicker = null;
+}
+function bookSaveDesign(album) {
+  var cleaned = bookWork.filter(function (pg) { return pg.photos.length; })
+    .map(function (pg) { return { layout: pg.layout, photos: pg.photos.slice() }; });
+  var value = cleaned.length ? cleaned : null;
+  patch("albums?id=eq." + album.id, { book_layout: value }).then(function () {
+    album.book_layout = value;
+    bookSaved = value ? JSON.parse(JSON.stringify(value)) : null;
+    bookWork = value ? JSON.parse(JSON.stringify(value)) : autoDesignBook(bookVisiblePhotos(), bookChapters);
+    bookDirty = false;
+    bookPicker = null;
+    renderBookDesigner();
+    var out = document.getElementById("bd-result");
+    if (out) out.innerHTML = '<p class="success-text">' + (value ? "Design saved. Clients now see exactly these pages." : "Design saved as automatic — the book designs itself.") + '</p>';
+  }).catch(function (err) {
+    renderBookDesigner();
+    var out = document.getElementById("bd-result");
+    if (out) out.innerHTML = '<p class="error-text">The design could not be saved: ' + esc(err.message) + '</p>';
+  });
+}
+function bookUseAutomatic(album) {
+  patch("albums?id=eq." + album.id, { book_layout: null }).then(function () {
+    album.book_layout = null;
+    bookSaved = null;
+    bookWork = autoDesignBook(bookVisiblePhotos(), bookChapters);
+    bookDirty = false;
+    bookPicker = null;
+    renderBookDesigner();
+    var out = document.getElementById("bd-result");
+    if (out) out.innerHTML = '<p class="success-text">Back to automatic. The book designs itself until you save a design.</p>';
+  }).catch(function (err) {
+    var out = document.getElementById("bd-result");
+    if (out) out.innerHTML = '<p class="error-text">That could not be saved: ' + esc(err.message) + '</p>';
+  });
+}
+
+function wireBookDesigner(section, proj, album) {
+  section.addEventListener("click", function (e) {
+    if (!e.target.closest) return;
+    var t;
+    if ((t = e.target.closest("[data-bd-remove]"))) { bookRemoveSlot(+t.getAttribute("data-page"), +t.getAttribute("data-slot")); bookPicker = null; renderBookDesigner(); return; }
+    if ((t = e.target.closest("[data-bd-pick]"))) { if (bookPicker) { bookAssign(bookPicker.page, bookPicker.slot, t.getAttribute("data-bd-pick")); bookPicker = null; renderBookDesigner(); } return; }
+    if ((t = e.target.closest("[data-bd-picker-close]"))) { bookPicker = null; renderBookDesigner(); return; }
+    if ((t = e.target.closest("[data-bd-slot]"))) {
+      var pg = +t.getAttribute("data-page"), sl = +t.getAttribute("data-slot");
+      if (bookPicker && bookPicker.page === pg && bookPicker.slot === sl) bookPicker = null;
+      else bookPicker = { page: pg, slot: sl };
+      renderBookDesigner(); return;
+    }
+    if ((t = e.target.closest("[data-bd-diagram]"))) { bookSetLayout(+t.getAttribute("data-page"), t.getAttribute("data-layout")); renderBookDesigner(); return; }
+    if ((t = e.target.closest("[data-bd-up]"))) { bookMovePage(+t.getAttribute("data-bd-up"), -1); renderBookDesigner(); return; }
+    if ((t = e.target.closest("[data-bd-down]"))) { bookMovePage(+t.getAttribute("data-bd-down"), 1); renderBookDesigner(); return; }
+    if ((t = e.target.closest("[data-bd-delpage]"))) { bookWork.splice(+t.getAttribute("data-bd-delpage"), 1); bookDirty = true; bookPicker = null; renderBookDesigner(); return; }
+    if ((t = e.target.closest("[data-bd-addpage]"))) { bookWork.push({ layout: "full-landscape", photos: [] }); bookDirty = true; renderBookDesigner(); return; }
+    if ((t = e.target.closest("[data-bd-autodesign]"))) { bookWork = autoDesignBook(bookVisiblePhotos(), bookChapters); bookDirty = true; bookPicker = null; renderBookDesigner(); return; }
+    if ((t = e.target.closest("[data-bd-save]"))) { bookSaveDesign(album); return; }
+    if ((t = e.target.closest("[data-bd-useauto]"))) { bookUseAutomatic(album); return; }
+  });
 }
 
 /* ----- Preview (inside the admin shell) ----- */
