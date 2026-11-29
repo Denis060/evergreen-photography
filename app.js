@@ -5,6 +5,8 @@ var CFG = window.EVERGREEN_CONFIG || {};
 var SUPABASE_URL = (CFG.SUPABASE_URL || "").replace(/\/$/, "");
 var ANON_KEY = CFG.SUPABASE_ANON_KEY || "";
 var CONFIG_OK = ANON_KEY && ANON_KEY !== "PASTE_PUBLISHABLE_KEY";
+// Optional WhatsApp number for the password gate's help button (digits only).
+var WHATSAPP_NUMBER = String(CFG.WHATSAPP_NUMBER || "").replace(/\D/g, "");
 
 var app = document.getElementById("app");
 var overlayRoot = document.getElementById("overlay-root");
@@ -255,7 +257,13 @@ function renderGate(album, flagKey) {
       if (ok) { try { localStorage.setItem(flagKey, "1"); } catch (err) {} loadAlbumContent(album); }
       else {
         logEvent(album.id, "password_failed");
-        document.getElementById("gate-error").innerHTML = '<p class="error-text">That password is not right. Please check it and try again.</p>';
+        var help = '<p class="error-text">That password did not match. Passwords are case-sensitive, so check capital letters, then try again.</p>' +
+          '<p class="gate-help">Still stuck? Ask Mr. William for the password — he can also switch this album to an open link for you.</p>';
+        if (WHATSAPP_NUMBER) {
+          var waText = encodeURIComponent("Hello Mr. William, I am trying to open the album \u201C" + album.title + "\u201D and my password is not working. Could you help me?");
+          help += '<a class="btn ghost gate-wa" href="https://wa.me/' + WHATSAPP_NUMBER + "?text=" + waText + '" target="_blank" rel="noopener">Ask on WhatsApp</a>';
+        }
+        document.getElementById("gate-error").innerHTML = help;
       }
     });
   });
@@ -339,13 +347,69 @@ function buildAlbumView(album, chapters, photos, project, container, opts) {
     var w = pg.type === "hero" ? (isNarrowScreen() ? 900 : 1200) : 900;
     return pg.photos.map(function (p) { return imgUrl(p.external_url || "", w); }).filter(Boolean);
   }
-  function prefetchNextPage() {
-    if (state.mode !== "book") return;
-    pageSrcs(pages[state.page + 1]).forEach(function (src) { var im = new Image(); im.src = src; });
+  /* ----- the photo book -----
+     Book mode presents the pages inside a physical book: a deep-green cloth
+     board peeking out around the page block, a page-edge stack on the side,
+     and on wide screens a two-page spread. The cover sits alone on the
+     right like a real title page; the remaining pages pair up (indexes
+     1&2, 3&4, ...); a final unpaired page lands alone on the left.
+     Page turns animate a leaf flipping over the spine, but navigation
+     never depends on the animation: the destination is rendered and a
+     timeout guarantees the turn finishes even if transitionend never fires. */
+  var flipping = false;
+  var lastSpreadState = null;
+
+  function bookSpread() {
+    if (isPreview && typeof adminUI !== "undefined" && adminUI.previewWidth === "phone") return false;
+    var w = 0;
+    try { w = container.clientWidth || 0; } catch (e) {}
+    if (w) return w >= 900;
+    try { return !!(window.matchMedia && window.matchMedia("(min-width: 900px)").matches); } catch (e) { return false; }
+  }
+  function spreadActive() { return state.mode === "book" && bookSpread(); }
+  function spreadStartFor(p) {
+    if (p <= 0) return 0;
+    return p % 2 === 1 ? p : p - 1;
+  }
+  function spreadOf(start) {
+    if (start <= 0) return { left: null, right: 0 };
+    return { left: start, right: start + 1 < pages.length ? start + 1 : null };
+  }
+  function nextTarget() {
+    if (!spreadActive()) return state.page < pages.length - 1 ? state.page + 1 : null;
+    var s = spreadStartFor(state.page);
+    var t = s === 0 ? 1 : s + 2;
+    return t <= pages.length - 1 ? t : null;
+  }
+  function prevTarget() {
+    if (!spreadActive()) return state.page > 0 ? state.page - 1 : null;
+    var s = spreadStartFor(state.page);
+    if (s === 0) return null;
+    return s === 1 ? 0 : s - 2;
+  }
+  function countText() {
+    if (spreadActive()) {
+      var sp = spreadOf(spreadStartFor(state.page));
+      if (sp.left != null && sp.right != null) return "Pages " + (sp.left + 1) + "\u2013" + (sp.right + 1) + " of " + pages.length;
+      var only = sp.left != null ? sp.left : sp.right;
+      return "Page " + (only + 1) + " of " + pages.length;
+    }
+    return "Page " + (state.page + 1) + " of " + pages.length;
   }
 
-  function renderPage() {
-    var pg = pages[state.page];
+  function prefetchNextPage() {
+    if (state.mode !== "book") return;
+    var t = nextTarget();
+    if (t == null) return;
+    var idxs = spreadActive() ? (function () { var sp = spreadOf(spreadStartFor(t)); return [sp.left, sp.right]; })() : [t];
+    idxs.forEach(function (i) {
+      if (i == null) return;
+      pageSrcs(pages[i]).forEach(function (src) { var im = new Image(); im.src = src; });
+    });
+  }
+
+  function pageHtml(i) {
+    var pg = pages[i];
     var html = "";
     if (pg.type === "cover") {
       var coverSrc = cover ? imgUrl(cover.external_url || "", isNarrowScreen() ? 900 : 1600) : "";
@@ -359,6 +423,10 @@ function buildAlbumView(album, chapters, photos, project, container, opts) {
         (metaParts.length ? '<div class="cover-meta">' + metaParts.join(' &nbsp;·&nbsp; ') + '</div>' : '') +
         '<div class="gold-rule"></div>' +
         '<button class="text-action" id="open-album-btn" type="button">Open Album</button>' +
+        '<div class="cover-ways">Three ways to enjoy this album — ' +
+        '<button type="button" data-way="book">Book</button> · ' +
+        '<button type="button" data-way="grid">Grid</button> · ' +
+        '<button type="button" data-way="story">Story</button></div>' +
         '<div class="cover-foot">Photography by Mr. William</div></div>';
     } else if (pg.type === "writeup") {
       html = '<div class="page-inner writeup-page"><div class="kicker">The Story</div><h2>' + esc(album.title) + '</h2><div class="writeup-body">' +
@@ -380,16 +448,137 @@ function buildAlbumView(album, chapters, photos, project, container, opts) {
       html = '<div class="page-inner">' + head + '<div class="' + cls + '">' +
         pg.photos.map(function (p) { return photoFigure(p, "tile", pageW); }).join("") + '</div></div>';
     }
-    q("#album-body").innerHTML = html;
-    q("#page-count").textContent = "Page " + (state.page + 1) + " of " + pages.length;
+    return html;
+  }
+
+  function pageSlot(i, side) {
+    if (i == null) return '<div class="book-page ' + side + ' blank" aria-hidden="true"></div>';
+    return '<div class="book-page ' + side + '">' + pageHtml(i) + '<span class="page-num">' + (i + 1) + "</span></div>";
+  }
+
+  /* One-time hint: the first visit to Book mode explains how to turn a
+     page. It disappears on the first page turn and the flag means it
+     never comes back for this album on this device. */
+  function hintKey() { return "evergreen_book_hint_" + album.album_code; }
+  function hintSeen() {
+    try { return localStorage.getItem(hintKey()) === "1"; } catch (e) { return true; }
+  }
+  function hintHtml() {
+    if (isPreview || state.mode !== "book" || hintSeen()) return "";
+    return '<div class="book-hint" id="book-hint">Tap the edge of the page, or swipe, to turn it</div>';
+  }
+  function dismissHint() {
+    if (isPreview) return;
+    try { localStorage.setItem(hintKey(), "1"); } catch (e) {}
+    var h = q("#book-hint");
+    if (h) h.remove();
+  }
+
+  function bookHtml() {
+    var inner;
+    if (spreadActive()) {
+      var sp = spreadOf(spreadStartFor(state.page));
+      inner = '<div class="book-spread">' + pageSlot(sp.left, "left") + pageSlot(sp.right, "right") + "</div>";
+    } else {
+      inner = '<div class="book-single">' + pageSlot(state.page, "single") + "</div>";
+    }
+    return '<div class="book"><div class="book-board"><div class="book-pages">' + inner + "</div></div>" + hintHtml() + "</div>";
+  }
+
+  function renderPage() {
+    lastSpreadState = spreadActive();
+    q("#album-body").innerHTML = bookHtml();
+    q("#page-count").textContent = countText();
     wirePhotoActions();
+    wirePageExtras();
+    prefetchNextPage();
+  }
+
+  function wirePageExtras() {
     var openBtn = q("#open-album-btn");
-    if (openBtn) openBtn.addEventListener("click", function () { if (state.page < pages.length - 1) { state.page++; renderPage(); scrollTop(); } });
+    if (openBtn) openBtn.addEventListener("click", function () { turnTo(nextTarget(), "next"); });
     var dlAll = q("#download-all-btn");
     if (dlAll) dlAll.addEventListener("click", function () { downloadAll(photos, isPreview ? null : album.id); });
     var noteForm = q("#note-form");
     if (noteForm) noteForm.addEventListener("submit", submitNote);
-    prefetchNextPage();
+    Array.prototype.forEach.call(qa("[data-way]"), function (b) {
+      b.addEventListener("click", function () {
+        var way = b.getAttribute("data-way");
+        if (way === "book") {
+          setMode("book");
+          if (state.page === 0) turnTo(nextTarget(), "next");
+        } else { setMode(way); }
+      });
+    });
+  }
+
+  /* Animate a leaf turning between the spread/page being left and the one
+     being opened. The layer underneath is swapped to the in-between state
+     a real book shows mid-turn; when the animation ends (or the safety
+     timeout fires) the destination is rendered for real, fully wired. */
+  function flipTurn(from, to, dir) {
+    var pagesEl = q(".book-pages");
+    if (!pagesEl) return false;
+    var spread = spreadActive();
+    var frontHtml, backHtml, beneathHtml;
+    if (spread) {
+      var oldSp = spreadOf(spreadStartFor(from));
+      var newSp = spreadOf(spreadStartFor(to));
+      if (dir === "next") {
+        beneathHtml = pageSlot(oldSp.left, "left") + pageSlot(newSp.right, "right");
+        frontHtml = pageSlot(oldSp.right, "right");
+        backHtml = pageSlot(newSp.left, "left");
+      } else {
+        beneathHtml = pageSlot(newSp.left, "left") + pageSlot(oldSp.right, "right");
+        frontHtml = pageSlot(newSp.right, "right");
+        backHtml = pageSlot(oldSp.left, "left");
+      }
+      var spreadEl = pagesEl.querySelector(".book-spread");
+      if (!spreadEl) return false;
+      spreadEl.innerHTML = beneathHtml;
+    } else {
+      if (dir === "next") {
+        beneathHtml = pageSlot(to, "single");
+        frontHtml = pageSlot(from, "single");
+      } else {
+        beneathHtml = pageSlot(from, "single");
+        frontHtml = pageSlot(to, "single");
+      }
+      backHtml = '<div class="book-page single blank-back" aria-hidden="true"></div>';
+      var singleEl = pagesEl.querySelector(".book-single");
+      if (!singleEl) return false;
+      singleEl.innerHTML = beneathHtml;
+    }
+    var leaf = document.createElement("div");
+    leaf.className = "flip-leaf " + (spread ? "half" : "full");
+    leaf.setAttribute("aria-hidden", "true");
+    leaf.innerHTML = '<div class="flip-face flip-front">' + frontHtml + '</div><div class="flip-face flip-back">' + backHtml + "</div>";
+    leaf.style.transform = dir === "next" ? "rotateY(0deg)" : "rotateY(-180deg)";
+    pagesEl.appendChild(leaf);
+    flipping = true;
+    setTimeout(function () {
+      leaf.style.transform = dir === "next" ? "rotateY(-180deg)" : "rotateY(0deg)";
+    }, 30);
+    var done = false;
+    function finish() {
+      if (done) return;
+      done = true;
+      flipping = false;
+      renderPage();
+    }
+    leaf.addEventListener("transitionend", function (e) { if (e.propertyName === "transform") finish(); });
+    setTimeout(finish, 720);
+    return true;
+  }
+
+  function turnTo(target, dir) {
+    if (target == null || target === state.page || flipping) return;
+    dismissHint();
+    var from = state.page;
+    state.page = target;
+    q("#page-count").textContent = countText();
+    scrollTop();
+    if (state.mode !== "book" || !flipTurn(from, target, dir)) renderPage();
   }
 
   function submitNote(e) {
@@ -460,8 +649,30 @@ function buildAlbumView(album, chapters, photos, project, container, opts) {
     '<span class="page-count" id="page-count"></span><button class="page-btn" id="next-btn" type="button">Next</button></div>';
 
   q("#copy-link-btn").addEventListener("click", function () { shareOrCopy(albumLink(album.album_code), this); });
-  q("#prev-btn").addEventListener("click", function () { if (state.page > 0) { state.page--; renderPage(); scrollTop(); } });
-  q("#next-btn").addEventListener("click", function () { if (state.page < pages.length - 1) { state.page++; renderPage(); scrollTop(); } });
+  q("#prev-btn").addEventListener("click", function () { turnTo(prevTarget(), "prev"); });
+  q("#next-btn").addEventListener("click", function () { turnTo(nextTarget(), "next"); });
+  // Tapping the right half of the book turns forward, the left half back.
+  // Interactive elements (photos, buttons, the note form) keep their own job.
+  q("#album-body").addEventListener("click", function (e) {
+    if (state.mode !== "book" || flipping) return;
+    if (e.target.closest("button, a, input, textarea, select, label, form, [data-lightbox], figcaption")) return;
+    var book = e.target.closest(".book");
+    if (!book) return;
+    var r = book.getBoundingClientRect();
+    if (!r.width) return;
+    if ((e.clientX - r.left) / r.width > 0.5) turnTo(nextTarget(), "next");
+    else turnTo(prevTarget(), "prev");
+  });
+  // If the screen crosses the spread breakpoint (rotation, preview width
+  // switch), re-render so the book shows the right number of pages.
+  var resizeTimer = null;
+  window.addEventListener("resize", function () {
+    if (state.mode !== "book" || !document.contains(container)) return;
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(function () {
+      if (state.mode === "book" && spreadActive() !== lastSpreadState) renderPage();
+    }, 180);
+  });
   // Swipe left/right turns book pages (buttons still work; grid mode has no paging).
   (function () {
     var body = q("#album-body"); if (!body) return;
@@ -476,8 +687,8 @@ function buildAlbumView(album, chapters, photos, project, container, opts) {
       var t = e.changedTouches && e.changedTouches[0]; if (!t) return;
       var dx = t.clientX - sx, dy = t.clientY - sy;
       if (Math.abs(dx) < 48 || Math.abs(dx) < Math.abs(dy) * 1.4) return;
-      if (dx < 0 && state.page < pages.length - 1) { state.page++; renderPage(); scrollTop(); }
-      else if (dx > 0 && state.page > 0) { state.page--; renderPage(); scrollTop(); }
+      if (dx < 0) turnTo(nextTarget(), "next");
+      else if (dx > 0) turnTo(prevTarget(), "prev");
     }, { passive: true });
   })();
   Array.prototype.forEach.call(qa(".mode-switch button"), function (b) {

@@ -5,6 +5,7 @@
   --gold-deep:#8a6d3b; --meta:#7c7a72; --paper-line:#e6dfd0;
   --frame-shadow:0 10px 34px rgba(29,59,42,.13);
   --frame-hold:#efe9dd;
+  --board:#1d3b2a; --edge-a:#fdfcf8; --edge-b:#d5cfbe;
   --bg:#faf8f4; --surface:#ffffff; --surface-2:#f3f0e9;
   --text:#22301f; --muted:#6f6a61; --faint:#a39c8f;
   --line:#e3ded2; --accent:#1d3b2a; --accent-text:#ffffff;
@@ -17,6 +18,7 @@ html[data-theme="dark"]{
   --gold-deep:#c2a468; --meta:#a79f8d; --paper-line:#2c3a2f;
   --frame-shadow:0 10px 34px rgba(0,0,0,.45);
   --frame-hold:#28351f;
+  --board:#0e2016; --edge-a:#223528; --edge-b:#16241b;
   --bg:#16241b; --surface:#1e2f23; --surface-2:#243829;
   --text:#ece7db; --muted:#a8a294; --faint:#767165;
   --line:#2c3a2f; --accent:#cfe0d2; --accent-text:#14211a;
@@ -123,11 +125,64 @@ body.immersive .admin-side{top:0;height:100vh;height:100dvh}
 .cover h1{font-family:var(--serif);font-weight:600;font-size:clamp(2.4rem,7vw,3.4rem);color:var(--heading);margin-top:26px;line-height:1.05}
 .cover-meta{margin-top:10px;font-size:12px;letter-spacing:.22em;text-transform:uppercase;color:var(--meta)}
 .gold-rule{width:44px;height:1px;background:var(--gold);margin:20px auto}
+.cover-ways{margin-top:22px;font-size:11px;letter-spacing:.22em;text-transform:uppercase;color:var(--meta)}
+.cover-ways button{display:inline-flex;align-items:center;background:none;border:none;border-bottom:1px solid transparent;border-radius:0;padding:8px 3px;min-height:38px;font-size:11px;letter-spacing:.22em;text-transform:uppercase;color:var(--gold-deep);cursor:pointer}
+.cover-ways button:hover{color:var(--heading);border-bottom-color:var(--gold)}
 .cover-foot{margin-top:30px;font-size:11px;letter-spacing:.18em;text-transform:uppercase;color:var(--faint)}
 
-/* Book pages: the paper is the page; photos sit on it as framed prints */
-.book-page{animation:fade .45s ease}
-@keyframes fade{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+/* The photo book: pages live inside a deep-green cloth board that peeks
+   out around the page block, with a page-edge stack on the side and
+   bottom, a shaded spine down the middle of a spread, and printed page
+   numbers at the outer corners — the feel of holding the album itself. */
+.book{position:relative;max-width:1080px;margin:10px auto 0}
+.book-board{background:var(--board);background-image:repeating-linear-gradient(0deg,rgba(255,255,255,.018) 0,rgba(255,255,255,.018) 2px,transparent 2px,transparent 4px);padding:12px 14px 20px;border-radius:5px 12px 12px 5px;box-shadow:0 24px 50px rgba(28,26,23,.30),0 4px 14px rgba(28,26,23,.22)}
+.book-pages{position:relative;background:var(--paper)}
+.book-pages::before{content:"";position:absolute;left:5px;right:5px;bottom:-4px;height:4px;background:repeating-linear-gradient(to right,var(--edge-a) 0,var(--edge-a) 1px,var(--edge-b) 1px,var(--edge-b) 2px)}
+.book-pages::after{content:"";position:absolute;top:5px;bottom:5px;right:-4px;width:4px;background:repeating-linear-gradient(to bottom,var(--edge-a) 0,var(--edge-a) 1px,var(--edge-b) 1px,var(--edge-b) 2px)}
+.book-spread{position:relative;display:flex;align-items:stretch}
+.book-spread::before{content:"";position:absolute;left:50%;top:0;bottom:0;width:36px;transform:translateX(-50%);background:linear-gradient(to right,rgba(74,58,28,0),rgba(74,58,28,.09),rgba(74,58,28,.17),rgba(74,58,28,.09),rgba(74,58,28,0));pointer-events:none;z-index:2}
+.book-spread::after{content:"";position:absolute;left:50%;top:0;bottom:0;width:1px;background:rgba(74,58,28,.16);pointer-events:none;z-index:2}
+.book-single{position:relative}
+.book-page{position:relative;min-width:0;padding:28px 30px 46px;background:var(--paper)}
+.book-spread .book-page{flex:1 1 50%}
+.book-single .book-page{width:100%}
+.book-page.blank,.book-page.blank-back{background:var(--surface-2)}
+.page-num{position:absolute;bottom:15px;font-family:var(--serif);font-style:italic;font-size:.92rem;color:var(--meta);z-index:3}
+.book-page.left .page-num{left:24px}
+.book-page.right .page-num,.book-page.single .page-num{right:24px}
+/* The turning leaf: a 3D layer over the book, spine at its left edge */
+.flip-leaf{position:absolute;top:0;bottom:0;z-index:6;transform-style:preserve-3d;transition:transform .55s ease;pointer-events:none;will-change:transform}
+.flip-leaf.half{left:50%;width:50%;transform-origin:left center}
+.flip-leaf.full{left:0;width:100%;transform-origin:left center}
+.flip-face{position:absolute;inset:0;backface-visibility:hidden;-webkit-backface-visibility:hidden;overflow:hidden;background:var(--paper)}
+.flip-face .book-page{height:100%}
+.flip-back{transform:rotateY(180deg)}
+@media (prefers-reduced-motion:reduce){.flip-leaf{transition:none}}
+/* Inside a spread each page is half the width: layouts breathe smaller */
+.book-spread .page-inner{max-width:none}
+.book-spread .cover{max-width:none;padding:10px 0 4px}
+.book-spread .cover-frame img{height:32vh}
+.book-spread .cover h1{font-size:1.95rem;margin-top:16px}
+.book-spread .cover-meta{font-size:11px}
+.book-spread .cover-foot{margin-top:20px}
+.book-spread .writeup-page{padding:22px 2px}
+.book-spread .writeup-page h2{font-size:1.7rem}
+.book-spread .writeup-page p{font-size:1.1rem;line-height:1.65}
+.book-spread .thankyou-page{padding:22px 2px;max-width:none}
+.book-spread .thankyou-page h2{font-size:1.9rem}
+.book-spread .thankyou-page .note-text{font-size:1.12rem}
+.book-spread .chapter-head{padding:14px 0 8px}
+.book-spread .chapter-head h2{font-size:1.55rem}
+.book-spread .layout-hero .print-frame img{height:46vh}
+.book-spread .layout-pair{grid-template-columns:1fr;gap:10px}
+.book-spread .layout-pair .print-frame img{height:25vh}
+.book-spread .layout-collage{gap:9px}
+.book-spread .layout-collage img{height:19vh}
+.book-spread .layout-collage .tile:first-child img{height:25vh}
+.book-spread figcaption{font-size:.9rem}
+/* One-time hint on the first book visit */
+.book-hint{margin:18px auto 0;text-align:center;font-size:11px;letter-spacing:.24em;text-transform:uppercase;color:var(--meta);animation:hintIn 1.2s ease}
+@keyframes hintIn{from{opacity:0}to{opacity:1}}
 .page-inner{max-width:920px;margin:0 auto}
 .writeup-page{text-align:center;padding:56px 6vw}
 .writeup-page .kicker{letter-spacing:.3em;text-transform:uppercase;font-size:.75rem;color:var(--gold-deep)}
@@ -193,6 +248,8 @@ html[data-theme="dark"] .thankyou-page .actions .btn{background:var(--gold);bord
 .gate-toggle{flex:0 0 auto;min-width:64px;min-height:52px;background:var(--surface-2);border:1px solid var(--line);color:var(--accent);border-radius:2px;font-size:.85rem;letter-spacing:.06em;padding:0 12px}
 .gate-submit{width:100%;min-height:52px;display:inline-flex;align-items:center;justify-content:center;font-size:.92rem}
 .gate .error-text{font-size:.95rem;text-align:left}
+.gate .gate-help{color:var(--muted);font-size:.92rem;text-align:left;margin:10px 0 0}
+.gate-wa{margin-top:16px;width:100%;min-height:48px;display:inline-flex;align-items:center;justify-content:center}
 
 /* Overlays: lightbox + story */
 .overlay{position:fixed;inset:0;background:rgba(8,10,8,.96);z-index:100;display:flex;flex-direction:column;align-items:center;justify-content:center}
@@ -261,6 +318,10 @@ table.admin-table td{border-bottom:1px solid var(--paper-line);padding:10px 6px;
   .gate{padding:26px 20px calc(24px + env(safe-area-inset-bottom))}
   .writeup-page{padding:40px 2vw}
   .writeup-page p{font-size:1.22rem}
+  .book-board{padding:9px 9px 16px}
+  .book-page{padding:20px 16px 42px}
+  .book-page.left .page-num{left:16px}
+  .book-page.right .page-num,.book-page.single .page-num{right:16px}
   .thankyou-page{padding:40px 2vw}
   .grid-photos{gap:10px}
   figcaption{font-size:.95rem}
@@ -323,6 +384,11 @@ body.admin-mode .app{max-width:none;padding:0}
 .preview-frame .cover{margin:0 auto}
 .preview-frame.phone .cover-frame img{height:320px}
 .preview-frame .page-inner{padding-left:2vw;padding-right:2vw}
+.preview-frame .book{max-width:100%}
+.preview-frame.phone .book-board{padding:8px 9px 15px}
+.preview-frame.phone .book-page{padding:18px 14px 40px}
+.preview-frame.phone .book-page.right .page-num,.preview-frame.phone .book-page.single .page-num{right:14px}
+.preview-frame.phone .book-page.left .page-num{left:14px}
 
 /* Share */
 .share-link-row{display:flex;gap:10px;flex-wrap:wrap}
