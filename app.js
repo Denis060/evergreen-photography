@@ -218,9 +218,8 @@ function renderAlbum(code) {
 
 function renderGate(album, flagKey) {
   app.innerHTML =
-    '<div class="gate-wrap"><div class="gate"><div class="gate-brand">Evergreen <em>Photography</em></div>' +
-    '<div class="kicker" style="letter-spacing:.3em;text-transform:uppercase;font-size:.75rem;color:var(--gold)">Private album</div>' +
-    '<h2>' + esc(album.title) + '</h2><p>This album is protected with a password. Mr. William will have sent it with your link.</p>' +
+    '<div class="gate-wrap"><div class="gate"><div class="gate-kicker">Evergreen Photography</div>' +
+    '<h2>' + esc(album.title) + '</h2><p>This album is private. Enter the password your photographer gave you.</p>' +
     '<form id="gate-form"><div class="field"><label for="gate-pass">Album password</label>' +
     '<div class="gate-pass-row"><input id="gate-pass" type="password" autocomplete="current-password" autocapitalize="off" spellcheck="false" required>' +
     '<button type="button" class="gate-toggle" id="gate-toggle" aria-label="Show password" aria-pressed="false">Show</button></div></div>' +
@@ -258,9 +257,10 @@ function loadAlbumData(album, container, opts) {
   return Promise.all([
     rest("chapters?album_id=eq." + album.id + "&select=*&order=sort_order.asc", tk),
     rest("photos?album_id=eq." + album.id + "&is_hidden=eq.false&select=*&order=sort_order.asc", tk),
-    rest("projects?id=eq." + album.project_id + "&select=*", tk).catch(function () { return []; })
+    rest("projects?id=eq." + album.project_id + "&select=*", tk).catch(function () { return []; }),
+    rest("album_public_info?album_id=eq." + album.id + "&select=*", tk).catch(function () { return []; })
   ]).then(function (res) {
-    var chapters = res[0] || [], photos = res[1] || [], project = (res[2] || [])[0] || {};
+    var chapters = res[0] || [], photos = res[1] || [], project = (res[2] || [])[0] || (res[3] || [])[0] || {};
     if (!opts.preview) logEvent(album.id, "view");
     buildAlbumView(album, chapters, photos, project, container, opts);
   }).catch(function (err) {
@@ -309,7 +309,7 @@ function buildAlbumView(album, chapters, photos, project, container, opts) {
   function photoFigure(p, cls, width) {
     var w = width || (isNarrowScreen() ? 900 : 1200);
     return '<figure class="photo ' + (cls || "") + '">' +
-      '<img src="' + esc(imgUrl(p.external_url || "", w)) + '" alt="' + esc(p.caption || "") + '" loading="lazy" decoding="async" data-lightbox="' + esc(p.id) + '">' +
+      '<div class="print-frame"><img src="' + esc(imgUrl(p.external_url || "", w)) + '" alt="' + esc(p.caption || "") + '" loading="lazy" decoding="async" data-lightbox="' + esc(p.id) + '"></div>' +
       '<figcaption><span>' + esc(p.caption || "") + '</span><span class="photo-actions">' +
       '<button type="button" class="icon-btn" data-fav="' + esc(p.id) + '" aria-label="Save as favourite" title="Favourite">' + heartSvg() + '</button>' +
       '<button type="button" class="icon-btn" data-dl="' + esc(p.id) + '" aria-label="Download this photo" title="Download">' + downloadSvg() + '</button>' +
@@ -321,16 +321,21 @@ function buildAlbumView(album, chapters, photos, project, container, opts) {
     var html = "";
     if (pg.type === "cover") {
       var coverSrc = cover ? imgUrl(cover.external_url || "", isNarrowScreen() ? 900 : 1600) : "";
-      html = '<div class="cover">' + (cover ? '<img class="cover-img" src="' + esc(coverSrc) + '" alt="" fetchpriority="high" decoding="async">' : '') +
-        '<div class="cover-shade"><div class="cover-bottom"><div class="kicker">Evergreen Photography presents</div><h1>' + esc(album.title) + '</h1>' +
-        (project.event_date ? '<div class="cover-date">' + fmtDate(project.event_date) + (project.location ? ' · ' + esc(project.location) : '') + '</div>' : '') +
-        '<div class="cover-credit">Photography by Mr. William</div>' +
-        '<button class="btn" id="open-album-btn" type="button">Open Album</button>' +
-        '<div class="cover-hint" aria-hidden="true"><span class="cover-hint-arrow">&#8595;</span> Swipe to turn the page</div></div></div></div>';
+      var metaParts = [];
+      if (project.event_type) metaParts.push(esc(project.event_type));
+      if (project.event_date) metaParts.push(esc(fmtDate(project.event_date)));
+      if (project.location) metaParts.push(esc(project.location));
+      html = '<div class="cover"><div class="cover-kicker">Evergreen Photography</div>' +
+        (cover ? '<div class="print-frame cover-frame"><img class="cover-img" src="' + esc(coverSrc) + '" alt="" fetchpriority="high" decoding="async"></div>' : '') +
+        '<h1>' + esc(album.title) + '</h1>' +
+        (metaParts.length ? '<div class="cover-meta">' + metaParts.join(' &nbsp;·&nbsp; ') + '</div>' : '') +
+        '<div class="gold-rule"></div>' +
+        '<button class="text-action" id="open-album-btn" type="button">Open Album</button>' +
+        '<div class="cover-foot">Photography by Mr. William</div></div>';
     } else if (pg.type === "writeup") {
-      html = '<div class="page-inner writeup-page"><div class="kicker">The Story</div><h2>' + esc(album.title) + '</h2>' +
-        album.write_up.split(/\n+/).filter(Boolean).map(function (para) { return '<p>' + esc(para) + '</p>'; }).join("") +
-        (cover ? '<img src="' + esc(imgUrl(cover.external_url || "", 900)) + '" alt="" loading="lazy" decoding="async">' : '') + '</div>';
+      html = '<div class="page-inner writeup-page"><div class="kicker">The Story</div><h2>' + esc(album.title) + '</h2><div class="writeup-body">' +
+        album.write_up.split(/\n+/).filter(Boolean).map(function (para) { return '<p>' + esc(para) + '</p>'; }).join("") + '</div>' +
+        (cover ? '<div class="print-frame writeup-frame"><img src="' + esc(imgUrl(cover.external_url || "", 900)) + '" alt="" loading="lazy" decoding="async"></div>' : '') + '</div>';
     } else if (pg.type === "thanks") {
       html = '<div class="page-inner thankyou-page"><div class="kicker" style="letter-spacing:.3em;text-transform:uppercase;font-size:.72rem;color:var(--gold)">With thanks</div>' +
         '<h2>Thank You</h2><p class="note-text">' + esc(album.thank_you_note || "Thank you for trusting Evergreen Photography with your memories. It was a pleasure to photograph your day.") + '</p>' +
@@ -339,7 +344,7 @@ function buildAlbumView(album, chapters, photos, project, container, opts) {
         '<form id="note-form" class="note-form"><h3>Leave a note for Mr. William</h3>' +
         '<div class="field"><label for="note-name">Your name</label><input id="note-name" type="text"></div>' +
         '<div class="field"><label for="note-text">Your note</label><textarea id="note-text" rows="3" required></textarea></div>' +
-        '<button class="btn ghost small" type="submit">Send note</button><div id="note-result"></div></form></div>';
+        '<button class="text-action" type="submit">Send note</button><div id="note-result"></div></form></div>';
     } else {
       var head = pg.chapterFirst ? '<div class="chapter-head"><div class="rule"></div><h2>' + esc(pg.chapter) + '</h2><p>Chapter</p></div>' : "";
       var cls = pg.type === "hero" ? "layout-hero" : (pg.type === "pair" ? "layout-pair" : "layout-collage");
