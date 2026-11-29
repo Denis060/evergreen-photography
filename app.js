@@ -166,6 +166,8 @@ function renderAlbum(code) {
     var unlocked = false;
     try { unlocked = localStorage.getItem(flagKey) === "1"; } catch (e) {}
     if (unlocked) { loadAlbumContent(album); return; }
+    // A signed-in admin (Mr. William) can always view his own albums without the client password.
+    if (getAdminSession()) { loadAlbumContent(album); return; }
     // Detect open vs password: the RPC returns true for open albums with an empty password.
     rpcVerify(code, "").then(function (isOpen) {
       if (isOpen) { try { localStorage.setItem(flagKey, "1"); } catch (e) {} loadAlbumContent(album); }
