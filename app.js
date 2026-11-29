@@ -97,6 +97,7 @@ function route() {
   overlayRoot.innerHTML = "";
   var hash = location.hash || "#/";
   var mAlbum = hash.match(/^#\/album\/(.+)$/);
+  document.body.classList.toggle("admin-mode", hash.indexOf("#/admin") === 0);
   if (mAlbum) { renderAlbum(decodeURIComponent(mAlbum[1])); }
   else if (hash.indexOf("#/admin") === 0) { renderAdmin(); }
   else { renderHome(); }
@@ -199,21 +200,32 @@ function renderGate(album, flagKey) {
   });
 }
 
-function loadAlbumContent(album) {
-  Promise.all([
-    rest("chapters?album_id=eq." + album.id + "&select=*&order=sort_order.asc"),
-    rest("photos?album_id=eq." + album.id + "&is_hidden=eq.false&select=*&order=sort_order.asc"),
-    rest("projects?id=eq." + album.project_id + "&select=event_date,location,event_type").catch(function () { return []; })
+function loadAlbumContent(album) { return loadAlbumData(album, app, {}); }
+
+function loadAlbumData(album, container, opts) {
+  opts = opts || {};
+  var tk = opts.token ? { token: opts.token } : {};
+  container.innerHTML = '<div class="loading">Opening the album\u2026</div>';
+  return Promise.all([
+    rest("chapters?album_id=eq." + album.id + "&select=*&order=sort_order.asc", tk),
+    rest("photos?album_id=eq." + album.id + "&is_hidden=eq.false&select=*&order=sort_order.asc", tk),
+    rest("projects?id=eq." + album.project_id + "&select=*", tk).catch(function () { return []; })
   ]).then(function (res) {
     var chapters = res[0] || [], photos = res[1] || [], project = (res[2] || [])[0] || {};
-    logEvent(album.id, "view");
-    buildAlbumView(album, chapters, photos, project);
+    if (!opts.preview) logEvent(album.id, "view");
+    buildAlbumView(album, chapters, photos, project, container, opts);
   }).catch(function (err) {
-    app.innerHTML = '<div class="notice">Album photos could not be loaded: ' + esc(err.message) + '</div>';
+    container.innerHTML = '<div class="notice">Album photos could not be loaded: ' + esc(err.message) + '</div>';
   });
 }
 
-function buildAlbumView(album, chapters, photos, project) {
+function buildAlbumView(album, chapters, photos, project, container, opts) {
+  container = container || app;
+  opts = opts || {};
+  var isPreview = !!opts.preview;
+  function q(sel) { return container.querySelector(sel); }
+  function qa(sel) { return container.querySelectorAll(sel); }
+  function scrollTop() { if (!isPreview) window.scrollTo(0, 0); }
   var cover = photos.filter(function (p) { return p.is_cover; })[0] ||
               photos.filter(function (p) { return album.cover_photo_id && p.id === album.cover_photo_id; })[0] ||
               photos[0] || null;
@@ -282,74 +294,76 @@ function buildAlbumView(album, chapters, photos, project) {
       html = '<div class="page-inner">' + head + '<div class="' + cls + '">' +
         pg.photos.map(function (p) { return photoFigure(p, "tile"); }).join("") + '</div></div>';
     }
-    document.getElementById("album-body").innerHTML = html;
-    document.getElementById("page-count").textContent = "Page " + (state.page + 1) + " of " + pages.length;
+    q("#album-body").innerHTML = html;
+    q("#page-count").textContent = "Page " + (state.page + 1) + " of " + pages.length;
     wirePhotoActions();
-    var openBtn = document.getElementById("open-album-btn");
-    if (openBtn) openBtn.addEventListener("click", function () { if (state.page < pages.length - 1) { state.page++; renderPage(); window.scrollTo(0, 0); } });
-    var dlAll = document.getElementById("download-all-btn");
-    if (dlAll) dlAll.addEventListener("click", function () { downloadAll(photos, album.id); });
-    var noteForm = document.getElementById("note-form");
+    var openBtn = q("#open-album-btn");
+    if (openBtn) openBtn.addEventListener("click", function () { if (state.page < pages.length - 1) { state.page++; renderPage(); scrollTop(); } });
+    var dlAll = q("#download-all-btn");
+    if (dlAll) dlAll.addEventListener("click", function () { downloadAll(photos, isPreview ? null : album.id); });
+    var noteForm = q("#note-form");
     if (noteForm) noteForm.addEventListener("submit", submitNote);
   }
 
   function submitNote(e) {
     e.preventDefault();
-    var name = document.getElementById("note-name").value.trim();
-    var note = document.getElementById("note-text").value.trim();
+    var name = q("#note-name").value.trim();
+    var note = q("#note-text").value.trim();
     if (!note) return;
+    if (isPreview) { q("#note-result").innerHTML = '<p class="success-text">This is the admin preview, so the note was not sent. Clients can send real notes from the shared link.</p>'; return; }
     rest("client_notes", { method: "POST", prefer: "return=minimal", body: { album_id: album.id, client_name: name || null, note: note } })
       .then(function () {
         logEvent(album.id, "note");
-        document.getElementById("note-result").innerHTML = '<p class="success-text">Thank you. Your note has been sent to Mr. William.</p>';
-        document.getElementById("note-text").value = "";
+        q("#note-result").innerHTML = '<p class="success-text">Thank you. Your note has been sent to Mr. William.</p>';
+        q("#note-text").value = "";
       })
-      .catch(function (err) { document.getElementById("note-result").innerHTML = '<p class="error-text">Your note could not be sent: ' + esc(err.message) + '</p>'; });
+      .catch(function (err) { q("#note-result").innerHTML = '<p class="error-text">Your note could not be sent: ' + esc(err.message) + '</p>'; });
   }
 
   function renderGrid() {
-    document.getElementById("album-body").innerHTML = groups.map(function (g) {
+    q("#album-body").innerHTML = groups.map(function (g) {
       return '<div class="grid-chapter"><h3>' + esc(g.title) + '</h3><div class="grid-photos">' +
         g.photos.map(function (p) { return photoFigure(p); }).join("") + '</div></div>';
     }).join("") || '<div class="empty">No photos in this album yet.</div>';
-    document.getElementById("page-count").textContent = photos.length + " photos";
+    q("#page-count").textContent = photos.length + " photos";
     wirePhotoActions();
   }
 
   function wirePhotoActions() {
-    Array.prototype.forEach.call(document.querySelectorAll("[data-lightbox]"), function (img) {
+    Array.prototype.forEach.call(qa("[data-lightbox]"), function (img) {
       img.addEventListener("click", function () { openLightbox(photos, img.getAttribute("data-lightbox")); });
     });
-    Array.prototype.forEach.call(document.querySelectorAll("[data-fav]"), function (btn) {
+    Array.prototype.forEach.call(qa("[data-fav]"), function (btn) {
       var id = btn.getAttribute("data-fav");
       if (state.faved[id]) btn.classList.add("faved");
       btn.addEventListener("click", function () {
         if (state.faved[id]) return;
         state.faved[id] = 1; btn.classList.add("faved");
+        if (isPreview) return;
         rest("favorites", { method: "POST", prefer: "return=minimal", body: { album_id: album.id, photo_id: id } }).catch(function () {});
         logEvent(album.id, "favorite", id);
       });
     });
-    Array.prototype.forEach.call(document.querySelectorAll("[data-dl]"), function (btn) {
+    Array.prototype.forEach.call(qa("[data-dl]"), function (btn) {
       btn.addEventListener("click", function () {
         var p = photos.filter(function (x) { return x.id === btn.getAttribute("data-dl"); })[0];
-        if (p && p.external_url) { downloadOne(p.external_url); logEvent(album.id, "download", p.id); }
+        if (p && p.external_url) { downloadOne(p.external_url); if (!isPreview) logEvent(album.id, "download", p.id); }
       });
     });
   }
 
   function setMode(mode) {
     state.mode = mode;
-    Array.prototype.forEach.call(document.querySelectorAll(".mode-switch button"), function (b) {
+    Array.prototype.forEach.call(qa(".mode-switch button"), function (b) {
       b.classList.toggle("active", b.getAttribute("data-mode") === mode);
     });
-    var nav = document.getElementById("book-nav");
+    var nav = q("#book-nav");
     if (mode === "book") { nav.style.display = ""; renderPage(); }
     else if (mode === "grid") { nav.style.display = "none"; renderGrid(); }
     else if (mode === "story") { nav.style.display = ""; renderPage(); openStory(photos); }
   }
 
-  app.innerHTML =
+  container.innerHTML =
     '<div class="album-topbar"><span class="album-name">' + esc(album.title) + '</span>' +
     '<div class="mode-switch"><button type="button" data-mode="book" class="active">Book</button>' +
     '<button type="button" data-mode="grid">Grid</button><button type="button" data-mode="story">Story</button></div>' +
@@ -358,10 +372,10 @@ function buildAlbumView(album, chapters, photos, project) {
     '<div class="book-nav" id="book-nav"><button class="btn ghost small" id="prev-btn" type="button">Previous</button>' +
     '<span class="page-count" id="page-count"></span><button class="btn ghost small" id="next-btn" type="button">Next</button></div>';
 
-  document.getElementById("copy-link-btn").addEventListener("click", function () { copyText(albumLink(album.album_code), this); });
-  document.getElementById("prev-btn").addEventListener("click", function () { if (state.page > 0) { state.page--; renderPage(); window.scrollTo(0, 0); } });
-  document.getElementById("next-btn").addEventListener("click", function () { if (state.page < pages.length - 1) { state.page++; renderPage(); window.scrollTo(0, 0); } });
-  Array.prototype.forEach.call(document.querySelectorAll(".mode-switch button"), function (b) {
+  q("#copy-link-btn").addEventListener("click", function () { copyText(albumLink(album.album_code), this); });
+  q("#prev-btn").addEventListener("click", function () { if (state.page > 0) { state.page--; renderPage(); scrollTop(); } });
+  q("#next-btn").addEventListener("click", function () { if (state.page < pages.length - 1) { state.page++; renderPage(); scrollTop(); } });
+  Array.prototype.forEach.call(qa(".mode-switch button"), function (b) {
     b.addEventListener("click", function () { setMode(b.getAttribute("data-mode")); });
   });
   renderPage();
@@ -429,94 +443,737 @@ function openStory(photos) {
   show();
 }
 
-/* ---------- admin ---------- */
+/* ---------- admin: app shell with sidebar ---------- */
+var adminData = { projects: [], albums: [], sharing: {}, photoTotal: 0 };
+var adminUI = { view: "dashboard", projectId: null, albumId: null, section: "photos", previewWidth: "desktop" };
+var adminPhotos = [];
+var photoMetrics = {}; // photoId -> {sharp, hash}
+
+function adminToken() { var s = adminSession(); return s ? s.access_token : null; }
+function patch(path, body) {
+  return rest(path, { method: "PATCH", token: adminToken(), prefer: "return=minimal", body: body });
+}
+function adminProject() { return adminData.projects.filter(function (p) { return p.id === adminUI.projectId; })[0] || null; }
+function adminAlbum() { return adminData.albums.filter(function (a) { return a.id === adminUI.albumId; })[0] || null; }
+function waLink(album) {
+  return "https://wa.me/?text=" + encodeURIComponent("Hello, your photos are ready. Here is your album: " + albumLink(album.album_code));
+}
+
 function renderAdmin() {
   var s = adminSession();
   if (!s) { renderAdminLogin(); return; }
-  app.innerHTML = '<div class="admin-wrap"><div class="loading">Loading dashboard…</div></div>';
-  var t = s.access_token;
-  Promise.all([
+  renderAdminShell();
+  loadAdminData().then(function () { renderAdminMain(); }).catch(function (err) {
+    var m = document.getElementById("admin-main");
+    if (m) m.innerHTML = '<div class="notice">Dashboard could not be loaded: ' + esc(err.message) + '</div>';
+  });
+}
+
+function loadAdminData() {
+  var t = adminToken();
+  return Promise.all([
     rest("projects?select=*&order=created_at.desc", { token: t }).catch(function () { return []; }),
     rest("albums?select=*&order=created_at.desc", { token: t }).catch(function () { return []; }),
+    rest("sharing_settings?select=*", { token: t }).catch(function () { return []; }),
     rest("photos?select=id", { token: t, count: true, prefer: "count=exact" }).catch(function () { return { total: 0 }; })
   ]).then(function (res) {
-    var projects = res[0] || [], albums = res[1] || [], photoCount = (res[2] && res[2].total) || 0;
-    var projName = {};
-    projects.forEach(function (p) { projName[p.id] = p.client_name; });
+    adminData.projects = res[0] || [];
+    adminData.albums = res[1] || [];
+    adminData.sharing = {};
+    (res[2] || []).forEach(function (sh) { adminData.sharing[sh.album_id] = sh; });
+    adminData.photoTotal = (res[3] && res[3].total) || 0;
+    if (adminUI.projectId && !adminProject()) adminUI.projectId = null;
+    if (adminUI.projectId) {
+      var mine = adminData.albums.filter(function (a) { return a.project_id === adminUI.projectId; });
+      if (!adminAlbum() || adminAlbum().project_id !== adminUI.projectId) adminUI.albumId = mine.length ? mine[0].id : null;
+    }
+  });
+}
 
-    app.innerHTML = '<div class="admin-wrap">' +
-      '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:20px"><h1 style="font-size:2rem">Admin</h1>' +
-      '<span style="color:var(--muted);font-size:.9rem">' + esc(s.email || "") + ' &nbsp;<button class="btn ghost small" id="logout-btn" type="button">Sign out</button></span></div>' +
-      '<div class="stat-row"><div class="stat"><div class="num">' + projects.length + '</div><div class="lbl">Projects</div></div>' +
-      '<div class="stat"><div class="num">' + albums.length + '</div><div class="lbl">Albums</div></div>' +
-      '<div class="stat"><div class="num">' + albums.filter(function (a) { return a.published; }).length + '</div><div class="lbl">Published</div></div>' +
-      '<div class="stat"><div class="num">' + photoCount + '</div><div class="lbl">Photos</div></div></div>' +
+function renderAdminShell() {
+  var s = adminSession();
+  var proj = adminProject();
+  function navBtn(view, label) {
+    return '<button type="button" class="side-nav-btn' + (adminUI.view === view ? " active" : "") + '" data-nav="' + view + '">' + label + '</button>';
+  }
+  function secBtn(sec, label) {
+    return '<button type="button" class="side-nav-btn sub' + (adminUI.view === "project" && adminUI.section === sec ? " active" : "") + '" data-sec="' + sec + '">' + label + '</button>';
+  }
+  app.innerHTML =
+    '<div class="admin-shell">' +
+    '<aside class="admin-side">' +
+      '<div class="side-brand">Evergreen <em>Photography</em></div>' +
+      '<div class="side-user">' + esc(s.email || "") + '<span>Admin · Mr. William</span></div>' +
+      '<nav class="side-nav">' +
+        navBtn("dashboard", "Dashboard") + navBtn("projects", "Projects") + navBtn("albums", "Albums") +
+        (proj ? '<div class="side-proj"><div class="side-proj-name">' + esc(proj.client_name) + '</div>' +
+          secBtn("photos", "Photos") + secBtn("preview", "Preview") + secBtn("share", "Share") + '</div>' : "") +
+      '</nav>' +
+      '<div class="side-foot">' +
+        '<button type="button" class="side-nav-btn" id="side-theme">Theme: ' + (document.documentElement.getAttribute("data-theme") === "dark" ? "Dark" : "Light") + '</button>' +
+        '<button type="button" class="side-nav-btn" id="side-logout">Sign out</button>' +
+      '</div>' +
+    '</aside>' +
+    '<section class="admin-main" id="admin-main"><div class="loading">Loading…</div></section>' +
+    '</div>';
 
-      '<div class="admin-card"><h2>Projects</h2><p class="sub">One project per client or event.</p>' +
-      (projects.length ? '<table class="admin-table"><tr><th>Client</th><th>Event</th><th>Date</th><th>Status</th></tr>' +
-        projects.map(function (p) { return '<tr><td>' + esc(p.client_name) + '</td><td>' + esc(p.event_type || "") + '</td><td>' + fmtDate(p.event_date) + '</td><td><span class="pill">' + esc(p.status || "draft") + '</span></td></tr>'; }).join("") + '</table>'
-        : '<p class="sub">No projects yet. Create the first one below.</p>') + '</div>' +
+  Array.prototype.forEach.call(app.querySelectorAll("[data-nav]"), function (b) {
+    b.addEventListener("click", function () { adminUI.view = b.getAttribute("data-nav"); renderAdminShell(); renderAdminMain(); });
+  });
+  Array.prototype.forEach.call(app.querySelectorAll("[data-sec]"), function (b) {
+    b.addEventListener("click", function () { adminUI.view = "project"; adminUI.section = b.getAttribute("data-sec"); renderAdminShell(); renderAdminMain(); });
+  });
+  document.getElementById("side-theme").addEventListener("click", function () {
+    document.getElementById("theme-toggle").click();
+    this.textContent = "Theme: " + (document.documentElement.getAttribute("data-theme") === "dark" ? "Dark" : "Light");
+  });
+  document.getElementById("side-logout").addEventListener("click", function () {
+    try { localStorage.removeItem("evergreen_admin_session"); } catch (e) {}
+    renderAdmin();
+  });
+}
 
-      '<div class="admin-card"><h2>New project</h2><p class="sub">For a new client or event.</p>' +
-      '<form id="project-form"><div class="grid-2">' +
-      '<div class="field"><label>Client name</label><input id="np-client" required></div>' +
-      '<div class="field"><label>Event type</label><input id="np-type" placeholder="Wedding, Portrait, Birthday…"></div>' +
-      '<div class="field"><label>Event date</label><input id="np-date" type="date"></div>' +
-      '<div class="field"><label>Location</label><input id="np-location"></div></div>' +
-      '<button class="btn small" type="submit">Create project</button><div id="project-result"></div></form></div>' +
+function openProject(projectId, albumId, section) {
+  adminUI.projectId = projectId;
+  var mine = adminData.albums.filter(function (a) { return a.project_id === projectId; });
+  adminUI.albumId = albumId || (mine.length ? mine[0].id : null);
+  adminUI.view = "project";
+  adminUI.section = section || "photos";
+  renderAdminShell();
+  renderAdminMain();
+}
 
-      '<div class="admin-card"><h2>Albums</h2><p class="sub">Share a link, or send it on WhatsApp.</p>' +
-      (albums.length ? '<table class="admin-table"><tr><th>Album</th><th>Client</th><th>Sharing</th></tr>' +
-        albums.map(function (a) {
-          var link = albumLink(a.album_code);
-          var wa = "https://wa.me/?text=" + encodeURIComponent("Hello, your photos are ready. Here is your album: " + link);
-          return '<tr><td><strong>' + esc(a.title) + '</strong><br><span style="color:var(--muted)">' + esc(a.album_code) + '</span>' +
-            '<div class="row-actions"><a href="#/album/' + encodeURIComponent(a.album_code) + '">Open</a>' +
-            '<button type="button" data-copy="' + esc(link) + '">Copy link</button>' +
-            '<a href="' + wa + '" target="_blank" rel="noopener">WhatsApp</a></div></td>' +
-            '<td>' + esc(projName[a.project_id] || "") + '</td>' +
-            '<td><span class="pill' + (a.published ? "" : " off") + '">' + (a.published ? "Published" : "Draft") + '</span></td></tr>';
-        }).join("") + '</table>' : '<p class="sub">No albums yet.</p>') + '</div>' +
+function renderAdminMain() {
+  var main = document.getElementById("admin-main");
+  if (!main) return;
+  if (adminUI.view === "dashboard") renderDashboard(main);
+  else if (adminUI.view === "projects") renderProjectsView(main);
+  else if (adminUI.view === "albums") renderAlbumsView(main);
+  else if (adminUI.view === "project") renderProjectView(main);
+  else renderDashboard(main);
+}
 
-      '<div class="admin-card"><h2>New album</h2><p class="sub">Under one of the projects above. The album code is the last part of the client link.</p>' +
-      '<form id="album-form"><div class="grid-2">' +
-      '<div class="field"><label>Project</label><select id="na-project" required>' +
-        projects.map(function (p) { return '<option value="' + esc(p.id) + '">' + esc(p.client_name) + '</option>'; }).join("") + '</select></div>' +
-      '<div class="field"><label>Album title</label><input id="na-title" required placeholder="Amara and Daniel"></div>' +
-      '<div class="field"><label>Album code</label><input id="na-code" required placeholder="amara-daniel"></div>' +
-      '<div class="field"><label>&nbsp;</label><label class="check-field"><input type="checkbox" id="na-published"> Published (clients can open it)</label></div></div>' +
-      '<button class="btn small" type="submit">Create album</button><div id="album-result"></div></form></div>' +
-      '</div>';
+function statRow() {
+  return '<div class="stat-row"><div class="stat"><div class="num">' + adminData.projects.length + '</div><div class="lbl">Projects</div></div>' +
+    '<div class="stat"><div class="num">' + adminData.albums.length + '</div><div class="lbl">Albums</div></div>' +
+    '<div class="stat"><div class="num">' + adminData.albums.filter(function (a) { return a.published; }).length + '</div><div class="lbl">Published</div></div>' +
+    '<div class="stat"><div class="num">' + adminData.photoTotal + '</div><div class="lbl">Photos</div></div></div>';
+}
 
-    document.getElementById("logout-btn").addEventListener("click", function () {
-      try { localStorage.removeItem("evergreen_admin_session"); } catch (e) {}
-      renderAdmin();
+function renderDashboard(main) {
+  var projName = {}; adminData.projects.forEach(function (p) { projName[p.id] = p.client_name; });
+  main.innerHTML = '<h1 class="admin-h1">Dashboard</h1>' + statRow() +
+    '<div class="admin-card"><h2>Recent projects</h2><p class="sub">Open a project to add photos, arrange the album, preview it and share it.</p>' +
+    (adminData.projects.length ? adminData.projects.slice(0, 6).map(function (p) {
+      return '<div class="list-row"><div><strong>' + esc(p.client_name) + '</strong><span>' + esc(p.event_type || "") + (p.event_date ? " · " + fmtDate(p.event_date) : "") + '</span></div>' +
+        '<button type="button" class="btn ghost small" data-open-project="' + esc(p.id) + '">Open</button></div>';
+    }).join("") : '<p class="sub">No projects yet. Create the first one under Projects.</p>') + '</div>' +
+    '<div class="admin-card"><h2>Recent albums</h2>' +
+    (adminData.albums.length ? adminData.albums.slice(0, 6).map(function (a) {
+      return '<div class="list-row"><div><strong>' + esc(a.title) + '</strong><span>' + esc(projName[a.project_id] || "") + " · " + esc(a.album_code) + '</span></div>' +
+        '<span class="pill' + (a.published ? "" : " off") + '">' + (a.published ? "Published" : "Draft") + '</span></div>';
+    }).join("") : '<p class="sub">No albums yet.</p>') + '</div>';
+  wireOpenProject(main);
+}
+function wireOpenProject(scope) {
+  Array.prototype.forEach.call(scope.querySelectorAll("[data-open-project]"), function (b) {
+    b.addEventListener("click", function () { openProject(b.getAttribute("data-open-project"), null, "photos"); });
+  });
+}
+
+function renderProjectsView(main) {
+  main.innerHTML = '<h1 class="admin-h1">Projects</h1>' +
+    '<div class="admin-card"><h2>All projects</h2><p class="sub">One project per client or event.</p>' +
+    (adminData.projects.length ? '<table class="admin-table"><tr><th>Client</th><th>Event</th><th>Date</th><th>Status</th><th></th></tr>' +
+      adminData.projects.map(function (p) {
+        return '<tr><td>' + esc(p.client_name) + '</td><td>' + esc(p.event_type || "") + '</td><td>' + fmtDate(p.event_date) + '</td>' +
+          '<td><span class="pill">' + esc(p.status || "draft") + '</span></td>' +
+          '<td><button type="button" class="btn ghost small" data-open-project="' + esc(p.id) + '">Open</button></td></tr>';
+      }).join("") + '</table>' : '<p class="sub">No projects yet.</p>') + '</div>' +
+    '<div class="admin-card"><h2>New project</h2><p class="sub">For a new client or event.</p>' +
+    '<form id="project-form"><div class="grid-2">' +
+    '<div class="field"><label>Client name</label><input id="np-client" required></div>' +
+    '<div class="field"><label>Event type</label><input id="np-type" placeholder="Wedding, Portrait, Birthday…"></div>' +
+    '<div class="field"><label>Event date</label><input id="np-date" type="date"></div>' +
+    '<div class="field"><label>Location</label><input id="np-location"></div></div>' +
+    '<button class="btn small" type="submit">Create project</button><div id="project-result"></div></form></div>';
+  wireOpenProject(main);
+  document.getElementById("project-form").addEventListener("submit", function (e) {
+    e.preventDefault();
+    rest("projects", { method: "POST", token: adminToken(), prefer: "return=minimal", body: {
+      client_name: document.getElementById("np-client").value.trim(),
+      event_type: document.getElementById("np-type").value.trim() || null,
+      event_date: document.getElementById("np-date").value || null,
+      location: document.getElementById("np-location").value.trim() || null
+    }}).then(function () { loadAdminData().then(function () { renderAdminShell(); renderAdminMain(); }); })
+      .catch(function (err) { document.getElementById("project-result").innerHTML = '<p class="error-text">Could not create the project: ' + esc(err.message) + '</p>'; });
+  });
+}
+
+function renderAlbumsView(main) {
+  var projName = {}; adminData.projects.forEach(function (p) { projName[p.id] = p.client_name; });
+  main.innerHTML = '<h1 class="admin-h1">Albums</h1>' +
+    '<div class="admin-card"><h2>All albums</h2><p class="sub">Set up an album to add photos, preview it as the client will see it, and share the link.</p>' +
+    (adminData.albums.length ? '<table class="admin-table"><tr><th>Album</th><th>Client</th><th>Status</th><th></th></tr>' +
+      adminData.albums.map(function (a) {
+        var link = albumLink(a.album_code);
+        return '<tr><td><strong>' + esc(a.title) + '</strong><br><span style="color:var(--muted)">' + esc(a.album_code) + '</span>' +
+          '<div class="row-actions"><button type="button" data-copy="' + esc(link) + '">Copy link</button>' +
+          '<a href="' + waLink(a) + '" target="_blank" rel="noopener">WhatsApp</a></div></td>' +
+          '<td>' + esc(projName[a.project_id] || "") + '</td>' +
+          '<td><span class="pill' + (a.published ? "" : " off") + '">' + (a.published ? "Published" : "Draft") + '</span></td>' +
+          '<td><button type="button" class="btn ghost small" data-setup-album="' + esc(a.id) + '" data-setup-project="' + esc(a.project_id) + '">Set up</button></td></tr>';
+      }).join("") + '</table>' : '<p class="sub">No albums yet.</p>') + '</div>' +
+    '<div class="admin-card"><h2>New album</h2><p class="sub">Under one of the projects. The album code is the last part of the client link.</p>' +
+    '<form id="album-form"><div class="grid-2">' +
+    '<div class="field"><label>Project</label><select id="na-project" required>' +
+      adminData.projects.map(function (p) { return '<option value="' + esc(p.id) + '">' + esc(p.client_name) + '</option>'; }).join("") + '</select></div>' +
+    '<div class="field"><label>Album title</label><input id="na-title" required placeholder="Amara and Daniel"></div>' +
+    '<div class="field"><label>Album code</label><input id="na-code" required placeholder="amara-daniel"></div>' +
+    '<div class="field"><label>&nbsp;</label><label class="check-field"><input type="checkbox" id="na-published"> Published (clients can open it)</label></div></div>' +
+    '<button class="btn small" type="submit">Create album</button><div id="album-result"></div></form></div>';
+  Array.prototype.forEach.call(main.querySelectorAll("[data-copy]"), function (b) {
+    b.addEventListener("click", function () { copyText(b.getAttribute("data-copy"), b); });
+  });
+  Array.prototype.forEach.call(main.querySelectorAll("[data-setup-album]"), function (b) {
+    b.addEventListener("click", function () { openProject(b.getAttribute("data-setup-project"), b.getAttribute("data-setup-album"), "photos"); });
+  });
+  document.getElementById("album-form").addEventListener("submit", function (e) {
+    e.preventDefault();
+    rest("albums", { method: "POST", token: adminToken(), prefer: "return=minimal", body: {
+      project_id: document.getElementById("na-project").value,
+      title: document.getElementById("na-title").value.trim(),
+      album_code: document.getElementById("na-code").value.trim().toLowerCase(),
+      published: document.getElementById("na-published").checked
+    }}).then(function () { loadAdminData().then(function () { renderAdminShell(); renderAdminMain(); }); })
+      .catch(function (err) { document.getElementById("album-result").innerHTML = '<p class="error-text">Could not create the album: ' + esc(err.message) + '</p>'; });
+  });
+}
+
+/* ---------- admin: project view (Photos / Preview / Share) ---------- */
+function renderProjectView(main) {
+  var proj = adminProject();
+  if (!proj) { main.innerHTML = '<div class="notice">That project could not be found.</div>'; return; }
+  var mine = adminData.albums.filter(function (a) { return a.project_id === proj.id; });
+  if (!adminAlbum() || adminAlbum().project_id !== proj.id) adminUI.albumId = mine.length ? mine[0].id : null;
+  var album = adminAlbum();
+
+  var tabs = ["photos", "preview", "share"].map(function (sec) {
+    return '<button type="button" class="' + (adminUI.section === sec ? "active" : "") + '" data-tab="' + sec + '">' +
+      (sec === "photos" ? "Photos" : sec === "preview" ? "Preview" : "Share") + '</button>';
+  }).join("");
+
+  main.innerHTML =
+    '<div class="proj-head"><div><h1 class="admin-h1">' + esc(proj.client_name) + '</h1>' +
+    '<p class="sub">' + esc(proj.event_type || "") + (proj.event_date ? " · " + fmtDate(proj.event_date) : "") + (proj.location ? " · " + esc(proj.location) : "") + '</p></div>' +
+    '<span class="pill">' + esc(proj.status || "draft") + '</span></div>' +
+    (mine.length > 1 ? '<div class="field" style="max-width:340px"><label>Album</label><select id="album-picker">' +
+      mine.map(function (a) { return '<option value="' + esc(a.id) + '"' + (album && a.id === album.id ? " selected" : "") + '>' + esc(a.title) + ' (' + esc(a.album_code) + ')</option>'; }).join("") + '</select></div>' : "") +
+    (album ? '<div class="mode-switch admin-tabs">' + tabs + '</div><div id="project-section"></div>'
+      : '<div class="admin-card"><h2>No album yet for this project</h2><p class="sub">Create the album, then add photos to it here.</p>' +
+        '<form id="first-album-form"><div class="grid-2"><div class="field"><label>Album title</label><input id="fa-title" required value="' + esc(proj.client_name) + '"></div>' +
+        '<div class="field"><label>Album code</label><input id="fa-code" required placeholder="e.g. ' + esc(proj.client_name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")) + '"></div></div>' +
+        '<button class="btn small" type="submit">Create album</button><div id="fa-result"></div></form></div>');
+
+  var picker = document.getElementById("album-picker");
+  if (picker) picker.addEventListener("change", function () { adminUI.albumId = picker.value; adminPhotos = []; renderAdminShell(); renderProjectView(main); });
+  var fa = document.getElementById("first-album-form");
+  if (fa) fa.addEventListener("submit", function (e) {
+    e.preventDefault();
+    rest("albums", { method: "POST", token: adminToken(), prefer: "return=representation", body: {
+      project_id: proj.id, title: document.getElementById("fa-title").value.trim(),
+      album_code: document.getElementById("fa-code").value.trim().toLowerCase(), published: false
+    }}).then(function (rows) {
+      adminUI.albumId = rows && rows[0] ? rows[0].id : null;
+      return loadAdminData();
+    }).then(function () { renderAdminShell(); renderAdminMain(); })
+      .catch(function (err) { document.getElementById("fa-result").innerHTML = '<p class="error-text">Could not create the album: ' + esc(err.message) + '</p>'; });
+  });
+  if (!album) return;
+
+  Array.prototype.forEach.call(main.querySelectorAll("[data-tab]"), function (b) {
+    b.addEventListener("click", function () { adminUI.section = b.getAttribute("data-tab"); renderAdminShell(); renderProjectView(main); });
+  });
+
+  var section = document.getElementById("project-section");
+  if (adminUI.section === "preview") renderPreviewSection(section, proj, album);
+  else if (adminUI.section === "share") renderShareSection(section, proj, album);
+  else renderPhotosSection(section, proj, album);
+}
+
+/* ----- Preview (inside the admin shell) ----- */
+function renderPreviewSection(section, proj, album) {
+  section.innerHTML =
+    '<div class="preview-bar"><div><span class="preview-label">Client preview</span>' +
+    '<span class="preview-note">This is exactly what the client sees. No password is asked here.</span></div>' +
+    '<div class="preview-actions"><div class="mode-switch">' +
+    '<button type="button" data-pw="desktop" class="' + (adminUI.previewWidth === "desktop" ? "active" : "") + '">Desktop</button>' +
+    '<button type="button" data-pw="phone" class="' + (adminUI.previewWidth === "phone" ? "active" : "") + '">Phone</button></div>' +
+    '<button type="button" class="btn ghost small" id="pv-copy">Copy link</button>' +
+    '<a class="btn ghost small" href="' + esc(albumLink(album.album_code)) + '" target="_blank" rel="noopener">Open client link</a></div></div>' +
+    '<div class="preview-frame ' + adminUI.previewWidth + '"><div id="preview-host"></div></div>';
+  Array.prototype.forEach.call(section.querySelectorAll("[data-pw]"), function (b) {
+    b.addEventListener("click", function () { adminUI.previewWidth = b.getAttribute("data-pw"); renderProjectView(document.getElementById("admin-main")); });
+  });
+  document.getElementById("pv-copy").addEventListener("click", function () { copyText(albumLink(album.album_code), this); });
+  loadAlbumData(album, document.getElementById("preview-host"), { preview: true, token: adminToken() });
+}
+
+/* ----- Share ----- */
+function renderShareSection(section, proj, album) {
+  var sh = adminData.sharing[album.id] || null;
+  var link = albumLink(album.album_code);
+  section.innerHTML =
+    '<div class="admin-card"><h2>Share this album</h2>' +
+    '<p class="sub">Client link</p><div class="share-link-row"><input readonly value="' + esc(link) + '" id="share-link-input">' +
+    '<button type="button" class="btn small" id="sh-copy">Copy link</button>' +
+    '<a class="btn ghost small" href="' + esc(link) + '" target="_blank" rel="noopener">Open client link</a>' +
+    '<a class="btn ghost small" href="' + waLink(album) + '" target="_blank" rel="noopener">WhatsApp</a></div>' +
+    '<div class="field" style="margin-top:22px"><label>Published</label>' +
+    '<label class="check-field"><input type="checkbox" id="sh-published"' + (album.published ? " checked" : "") + '> Clients can open this album</label></div>' +
+    '<div class="field"><label>Who can open it</label>' +
+    (sh ? '<p style="margin:4px 0 12px">Current setting: <strong>' + (sh.mode === "open" ? "Open link: anyone with the link can view and share it onward" : "Password protected: the client needs the album password") + '</strong></p>' +
+      '<div class="row-actions"><button type="button" id="sh-mode-open"' + (sh.mode === "open" ? " disabled" : "") + '>Make it an open link</button>' +
+      '<button type="button" id="sh-mode-pw"' + (sh.mode === "password" ? " disabled" : "") + '>Make it password protected</button></div>'
+      : '<p class="sub">No sharing settings yet for this album.</p><button type="button" class="btn small" id="sh-create">Create sharing settings (open link)</button>') +
+    '<div id="sh-result"></div>' +
+    '<div class="field" style="margin-top:22px"><label>Album password</label>' +
+    '<div class="share-link-row"><input type="text" id="sh-password" placeholder="Set or change the album password" autocomplete="off">' +
+    '<button type="button" class="btn small" id="sh-setpw">Set password</button></div>' +
+    '<p class="sub">Setting a password also switches this album to password protected. The password is hashed securely in the database, it is never stored in plain text.</p></div>' +
+    '</div>';
+  document.getElementById("sh-copy").addEventListener("click", function () { copyText(link, this); });
+  document.getElementById("sh-published").addEventListener("change", function () {
+    patch("albums?id=eq." + album.id, { published: this.checked }).then(function () {
+      album.published = document.getElementById("sh-published").checked;
+      document.getElementById("sh-result").innerHTML = '<p class="success-text">Saved.</p>';
+    }).catch(function (err) { document.getElementById("sh-result").innerHTML = '<p class="error-text">Could not save: ' + esc(err.message) + '</p>'; });
+  });
+  var create = document.getElementById("sh-create");
+  if (create) create.addEventListener("click", function () {
+    rest("sharing_settings", { method: "POST", token: adminToken(), prefer: "return=representation", body: { album_id: album.id, mode: "open", allow_downloads: true, allow_sharing: true } })
+      .then(function (rows) { if (rows && rows[0]) adminData.sharing[album.id] = rows[0]; renderProjectView(document.getElementById("admin-main")); })
+      .catch(function (err) { document.getElementById("sh-result").innerHTML = '<p class="error-text">Could not create sharing settings: ' + esc(err.message) + '</p>'; });
+  });
+  function setMode(mode) {
+    if (mode === "password" && !(sh && sh.access_password_hash)) {
+      document.getElementById("sh-result").innerHTML = '<p class="error-text">This album has no password yet. Set one in the Album password box below, that also turns password protection on.</p>';
+      return;
+    }
+    patch("sharing_settings?album_id=eq." + album.id, { mode: mode }).then(function () {
+      if (adminData.sharing[album.id]) adminData.sharing[album.id].mode = mode;
+      renderProjectView(document.getElementById("admin-main"));
+    }).catch(function (err) { document.getElementById("sh-result").innerHTML = '<p class="error-text">Could not change the setting: ' + esc(err.message) + '</p>'; });
+  }
+  var mo = document.getElementById("sh-mode-open"), mp = document.getElementById("sh-mode-pw");
+  if (mo) mo.addEventListener("click", function () { setMode("open"); });
+  if (mp) mp.addEventListener("click", function () { setMode("password"); });
+  var setpw = document.getElementById("sh-setpw");
+  if (setpw) setpw.addEventListener("click", function () {
+    var pw = (document.getElementById("sh-password").value || "").trim();
+    if (pw.length < 4) { document.getElementById("sh-result").innerHTML = '<p class="error-text">Use at least 4 characters for the album password.</p>'; return; }
+    rest("rpc/set_album_password", { method: "POST", token: adminToken(), body: { p_album_id: album.id, p_password: pw } })
+      .then(function () {
+        if (!adminData.sharing[album.id]) adminData.sharing[album.id] = { album_id: album.id };
+        adminData.sharing[album.id].mode = "password";
+        adminData.sharing[album.id].access_password_hash = "set";
+        document.getElementById("sh-result").innerHTML = '<p class="success-text">Password set. This album is now password protected.</p>';
+        setTimeout(function () { renderProjectView(document.getElementById("admin-main")); }, 900);
+      })
+      .catch(function (err) { document.getElementById("sh-result").innerHTML = '<p class="error-text">Could not set the password: ' + esc(err.message) + '</p>'; });
+  });
+}
+
+/* ----- Photos: upload, enhance, arrange, manage ----- */
+function renderPhotosSection(section, proj, album) {
+  section.innerHTML =
+    '<div class="admin-card"><h2>Add photos</h2><p class="sub">Drop the photos from the shoot here. Each one is enhanced automatically (levels, contrast and colour) and the untouched original is kept safe and private.</p>' +
+    '<div class="drop-zone" id="drop-zone"><div class="dz-title">Drag and drop photos here</div><div class="dz-sub">or click to browse · you can choose many at once</div>' +
+    '<input type="file" id="file-input" accept="image/*" multiple hidden></div>' +
+    '<div id="upload-list" class="upload-list"></div>' +
+    '<div class="url-row"><input id="url-input" type="url" placeholder="Or paste an image URL"><button type="button" class="btn ghost small" id="url-add">Add by image URL</button></div>' +
+    '<div id="url-result"></div></div>' +
+
+    '<div class="admin-card"><h2>Album text</h2><p class="sub">The write-up appears after the cover. The thank-you note is the last page of the album.</p>' +
+    '<div class="field"><label>Write-up</label><textarea id="wu-text" rows="4">' + esc(album.write_up || "") + '</textarea></div>' +
+    '<div class="field"><label>Thank-you note</label><textarea id="ty-text" rows="3">' + esc(album.thank_you_note || "") + '</textarea></div>' +
+    '<button type="button" class="btn small" id="text-save">Save text</button> ' +
+    '<button type="button" class="btn ghost small" id="arrange-btn">Arrange album</button>' +
+    '<div id="text-result"></div><p class="sub" style="margin-top:10px">Arrange puts the sharpest photo on the cover, orders photos by sharpness, moves flagged photos to the end, and drafts the write-up if it is empty.</p></div>' +
+
+    '<div class="admin-card"><h2>Photos in this album</h2><p class="sub">Drag a photo to reorder it, or use the arrows. Flagged photos are marked; you can keep or hide them.</p>' +
+    '<div id="photo-grid" class="admin-photo-grid"><div class="loading">Loading photos…</div></div></div>';
+
+  var dz = document.getElementById("drop-zone"), fi = document.getElementById("file-input");
+  dz.addEventListener("click", function () { fi.click(); });
+  fi.addEventListener("change", function () { if (fi.files.length) handleFiles(fi.files, proj, album); fi.value = ""; });
+  ["dragenter", "dragover"].forEach(function (ev) { dz.addEventListener(ev, function (e) { e.preventDefault(); dz.classList.add("over"); }); });
+  ["dragleave", "drop"].forEach(function (ev) { dz.addEventListener(ev, function (e) { e.preventDefault(); dz.classList.remove("over"); }); });
+  dz.addEventListener("drop", function (e) { var files = e.dataTransfer && e.dataTransfer.files; if (files && files.length) handleFiles(files, proj, album); });
+
+  document.getElementById("url-add").addEventListener("click", function () {
+    var url = document.getElementById("url-input").value.trim();
+    var out = document.getElementById("url-result");
+    if (!url) return;
+    nextSortOrder().then(function (ord) {
+      return rest("photos", { method: "POST", token: adminToken(), prefer: "return=representation", body: {
+        project_id: proj.id, album_id: album.id, external_url: url, sort_order: ord, enhancement_status: "original"
+      }});
+    }).then(function (rows) {
+      if (rows && rows[0]) adminPhotos.push(rows[0]);
+      document.getElementById("url-input").value = "";
+      out.innerHTML = '<p class="success-text">Photo added.</p>';
+      renderPhotoGrid(album);
+    }).catch(function (err) { out.innerHTML = '<p class="error-text">Could not add that photo: ' + esc(err.message) + '</p>'; });
+  });
+
+  document.getElementById("text-save").addEventListener("click", function () {
+    var wu = document.getElementById("wu-text").value, ty = document.getElementById("ty-text").value;
+    patch("albums?id=eq." + album.id, { write_up: wu || null, thank_you_note: ty || null }).then(function () {
+      album.write_up = wu; album.thank_you_note = ty;
+      document.getElementById("text-result").innerHTML = '<p class="success-text">Saved.</p>';
+    }).catch(function (err) { document.getElementById("text-result").innerHTML = '<p class="error-text">Could not save: ' + esc(err.message) + '</p>'; });
+  });
+  document.getElementById("arrange-btn").addEventListener("click", function () { arrangeAlbum(proj, album); });
+
+  rest("photos?album_id=eq." + album.id + "&select=*&order=sort_order.asc", { token: adminToken() })
+    .then(function (rows) { adminPhotos = rows || []; renderPhotoGrid(album); })
+    .catch(function (err) {
+      var g = document.getElementById("photo-grid");
+      if (g) g.innerHTML = '<p class="error-text">Photos could not be loaded: ' + esc(err.message) + '</p>';
     });
-    Array.prototype.forEach.call(document.querySelectorAll("[data-copy]"), function (b) {
-      b.addEventListener("click", function () { copyText(b.getAttribute("data-copy"), b); });
-    });
-    document.getElementById("project-form").addEventListener("submit", function (e) {
+}
+
+function nextSortOrder() {
+  if (!adminPhotos.length) return Promise.resolve(0);
+  return Promise.resolve(Math.max.apply(null, adminPhotos.map(function (p) { return p.sort_order || 0; })) + 1);
+}
+
+function renderPhotoGrid(album) {
+  var grid = document.getElementById("photo-grid");
+  if (!grid) return;
+  if (!adminPhotos.length) { grid.innerHTML = '<p class="sub">No photos yet. Add the first ones above.</p>'; return; }
+  grid.innerHTML = adminPhotos.map(function (p, i) {
+    return '<div class="ap-card' + (p.is_hidden ? " is-hidden" : "") + '" draggable="true" data-drag="' + esc(p.id) + '">' +
+      '<div class="ap-img">' + (p.external_url ? '<img src="' + esc(p.external_url) + '" alt="" loading="lazy">' : '<div class="ap-noimg">No image</div>') +
+      (p.is_cover ? '<span class="ap-badge cover-badge">Cover</span>' : "") +
+      (p.is_hidden ? '<span class="ap-badge hidden-badge">Hidden</span>' : "") + '</div>' +
+      (p.flag_reason ? '<div class="ap-flag">' + esc(p.flag_reason) + '</div>' : "") +
+      '<div class="ap-status">' + esc(p.enhancement_status || "original") + ' · position ' + (i + 1) + '</div>' +
+      '<input class="ap-caption" data-caption="' + esc(p.id) + '" value="' + esc(p.caption || "") + '" placeholder="Caption">' +
+      '<div class="row-actions">' +
+        '<button type="button" data-act="caption" data-id="' + esc(p.id) + '">Save caption</button>' +
+        '<button type="button" data-act="cover" data-id="' + esc(p.id) + '">Set as cover</button>' +
+        '<button type="button" data-act="hide" data-id="' + esc(p.id) + '">' + (p.is_hidden ? "Restore" : "Hide") + '</button>' +
+        '<button type="button" data-act="up" data-id="' + esc(p.id) + '">Up</button>' +
+        '<button type="button" data-act="down" data-id="' + esc(p.id) + '">Down</button>' +
+        '<button type="button" data-act="delete" data-id="' + esc(p.id) + '">Delete</button>' +
+      '</div></div>';
+  }).join("");
+
+  Array.prototype.forEach.call(grid.querySelectorAll("[data-act]"), function (b) {
+    b.addEventListener("click", function () { photoAction(b.getAttribute("data-act"), b.getAttribute("data-id"), album); });
+  });
+  // Drag to reorder
+  var dragId = null;
+  Array.prototype.forEach.call(grid.querySelectorAll("[data-drag]"), function (card) {
+    card.addEventListener("dragstart", function () { dragId = card.getAttribute("data-drag"); card.classList.add("dragging"); });
+    card.addEventListener("dragend", function () { card.classList.remove("dragging"); });
+    card.addEventListener("dragover", function (e) { e.preventDefault(); });
+    card.addEventListener("drop", function (e) {
       e.preventDefault();
-      rest("projects", { method: "POST", token: t, prefer: "return=minimal", body: {
-        client_name: document.getElementById("np-client").value.trim(),
-        event_type: document.getElementById("np-type").value.trim() || null,
-        event_date: document.getElementById("np-date").value || null,
-        location: document.getElementById("np-location").value.trim() || null
-      }}).then(function () { renderAdmin(); })
-        .catch(function (err) { document.getElementById("project-result").innerHTML = '<p class="error-text">Could not create the project: ' + esc(err.message) + '</p>'; });
-    });
-    document.getElementById("album-form").addEventListener("submit", function (e) {
-      e.preventDefault();
-      rest("albums", { method: "POST", token: t, prefer: "return=minimal", body: {
-        project_id: document.getElementById("na-project").value,
-        title: document.getElementById("na-title").value.trim(),
-        album_code: document.getElementById("na-code").value.trim().toLowerCase(),
-        published: document.getElementById("na-published").checked
-      }}).then(function () { renderAdmin(); })
-        .catch(function (err) { document.getElementById("album-result").innerHTML = '<p class="error-text">Could not create the album: ' + esc(err.message) + '</p>'; });
+      var targetId = card.getAttribute("data-drag");
+      if (!dragId || dragId === targetId) return;
+      var from = adminPhotos.findIndex(function (p) { return p.id === dragId; });
+      var to = adminPhotos.findIndex(function (p) { return p.id === targetId; });
+      var moved = adminPhotos.splice(from, 1)[0];
+      adminPhotos.splice(to, 0, moved);
+      persistOrder(album).then(function () { renderPhotoGrid(album); });
     });
   });
 }
+
+function persistOrder(album) {
+  return Promise.all(adminPhotos.map(function (p, i) {
+    p.sort_order = i;
+    return patch("photos?id=eq." + p.id, { sort_order: i });
+  }));
+}
+
+function photoAction(act, id, album) {
+  var idx = adminPhotos.findIndex(function (p) { return p.id === id; });
+  var p = adminPhotos[idx];
+  if (!p) return;
+  var grid = document.getElementById("photo-grid");
+  function fail(err) { if (grid) grid.insertAdjacentHTML("afterbegin", '<p class="error-text">That did not save: ' + esc(err.message) + '</p>'); }
+
+  if (act === "caption") {
+    var input = document.querySelector('[data-caption="' + id + '"]');
+    var val = input ? input.value.trim() : "";
+    patch("photos?id=eq." + id, { caption: val || null }).then(function () { p.caption = val; }).catch(fail);
+  } else if (act === "cover") {
+    Promise.all([
+      patch("photos?album_id=eq." + album.id + "&is_cover=eq.true", { is_cover: false }),
+      patch("photos?id=eq." + id, { is_cover: true }),
+      patch("albums?id=eq." + album.id, { cover_photo_id: id })
+    ]).then(function () {
+      adminPhotos.forEach(function (x) { x.is_cover = x.id === id; });
+      album.cover_photo_id = id;
+      renderPhotoGrid(album);
+    }).catch(fail);
+  } else if (act === "hide") {
+    patch("photos?id=eq." + id, { is_hidden: !p.is_hidden }).then(function () { p.is_hidden = !p.is_hidden; renderPhotoGrid(album); }).catch(fail);
+  } else if (act === "up" || act === "down") {
+    var j = act === "up" ? idx - 1 : idx + 1;
+    if (j < 0 || j >= adminPhotos.length) return;
+    var tmp = adminPhotos[idx]; adminPhotos[idx] = adminPhotos[j]; adminPhotos[j] = tmp;
+    persistOrder(album).then(function () { renderPhotoGrid(album); }).catch(fail);
+  } else if (act === "delete") {
+    if (!window.confirm("Delete this photo from the album?")) return;
+    rest("photos?id=eq." + id, { method: "DELETE", token: adminToken(), prefer: "return=minimal" }).then(function () {
+      adminPhotos.splice(idx, 1);
+      if (p.original_storage_path) storageDeletePath("evergreen-photos", p.original_storage_path);
+      if (p.cleaned_storage_path) storageDeletePath("evergreen-public", p.cleaned_storage_path);
+      renderPhotoGrid(album);
+    }).catch(fail);
+  }
+}
+
+function storageDeletePath(bucket, path) {
+  return fetch(SUPABASE_URL + "/storage/v1/object/" + bucket, {
+    method: "DELETE",
+    headers: { "apikey": ANON_KEY, "Authorization": "Bearer " + adminToken(), "Content-Type": "application/json" },
+    body: JSON.stringify({ prefixes: [path] })
+  }).catch(function () {});
+}
+
+/* ----- image processing: enhance, sharpness, average hash ----- */
+function loadImageFrom(src, cors) {
+  return new Promise(function (resolve, reject) {
+    var img = new Image();
+    if (cors) img.crossOrigin = "anonymous";
+    img.onload = function () { resolve(img); };
+    img.onerror = function () { reject(new Error("Image could not be loaded")); };
+    img.src = src;
+  });
+}
+function imageMetrics(img) {
+  var w = 256, h = Math.max(2, Math.round(256 * img.naturalHeight / img.naturalWidth));
+  var c = document.createElement("canvas"); c.width = w; c.height = h;
+  var ctx = c.getContext("2d"); ctx.drawImage(img, 0, 0, w, h);
+  var d = ctx.getImageData(0, 0, w, h).data;
+  var gray = new Float32Array(w * h);
+  for (var i = 0; i < w * h; i++) gray[i] = 0.299 * d[i * 4] + 0.587 * d[i * 4 + 1] + 0.114 * d[i * 4 + 2];
+  var sum = 0, n = 0, vals = [];
+  for (var y = 1; y < h - 1; y++) for (var x = 1; x < w - 1; x++) {
+    var idx = y * w + x;
+    var lap = 4 * gray[idx] - gray[idx - 1] - gray[idx + 1] - gray[idx - w] - gray[idx + w];
+    vals.push(lap); sum += lap; n++;
+  }
+  var mean = sum / Math.max(1, n), varSum = 0;
+  vals.forEach(function (v) { varSum += (v - mean) * (v - mean); });
+  var sharp = varSum / Math.max(1, n);
+  // average hash 8x8
+  var hc = document.createElement("canvas"); hc.width = 8; hc.height = 8;
+  var hctx = hc.getContext("2d"); hctx.drawImage(img, 0, 0, 8, 8);
+  var hd = hctx.getImageData(0, 0, 8, 8).data, hg = [], avg = 0;
+  for (var j = 0; j < 64; j++) { var g = 0.299 * hd[j * 4] + 0.587 * hd[j * 4 + 1] + 0.114 * hd[j * 4 + 2]; hg.push(g); avg += g; }
+  avg /= 64;
+  var bits = hg.map(function (g) { return g >= avg ? "1" : "0"; }).join("");
+  var hash = "";
+  for (var k = 0; k < 64; k += 4) hash += parseInt(bits.substr(k, 4), 2).toString(16);
+  return { sharp: sharp, hash: hash };
+}
+function hamming(a, b) {
+  if (!a || !b || a.length !== b.length) return 999;
+  var dist = 0;
+  for (var i = 0; i < a.length; i++) {
+    var x = parseInt(a[i], 16) ^ parseInt(b[i], 16);
+    while (x) { dist += x & 1; x >>= 1; }
+  }
+  return dist;
+}
+function metricsForPhoto(p) {
+  if (photoMetrics[p.id]) return Promise.resolve(photoMetrics[p.id]);
+  if (!p.external_url) { photoMetrics[p.id] = { sharp: 0, hash: null }; return Promise.resolve(photoMetrics[p.id]); }
+  return loadImageFrom(p.external_url, true).then(function (img) {
+    photoMetrics[p.id] = imageMetrics(img);
+    return photoMetrics[p.id];
+  }).catch(function () { photoMetrics[p.id] = { sharp: 0, hash: null }; return photoMetrics[p.id]; });
+}
+
+function enhanceImage(img) {
+  var maxEdge = 2400;
+  var scale = Math.min(1, maxEdge / Math.max(img.naturalWidth, img.naturalHeight));
+  var w = Math.round(img.naturalWidth * scale), h = Math.round(img.naturalHeight * scale);
+  var c = document.createElement("canvas"); c.width = w; c.height = h;
+  var ctx = c.getContext("2d"); ctx.drawImage(img, 0, 0, w, h);
+  var imageData = ctx.getImageData(0, 0, w, h), d = imageData.data;
+  // histogram stretch per channel, 1% / 99%
+  var lo = [255, 255, 255], hi = [0, 0, 0];
+  [0, 1, 2].forEach(function (ch) {
+    var hist = new Array(256).fill(0), total = w * h;
+    for (var i = ch; i < d.length; i += 4) hist[d[i]]++;
+    var acc = 0, loT = total * 0.01, hiT = total * 0.99;
+    for (var v = 0; v < 256; v++) { acc += hist[v]; if (acc >= loT) { lo[ch] = v; break; } }
+    acc = 0;
+    for (var v2 = 0; v2 < 256; v2++) { acc += hist[v2]; if (acc >= hiT) { hi[ch] = v2; break; } }
+    if (hi[ch] <= lo[ch]) { lo[ch] = 0; hi[ch] = 255; }
+  });
+  var contrast = 1.06, saturation = 1.12;
+  for (var p = 0; p < d.length; p += 4) {
+    var rgb = [0, 1, 2].map(function (ch) {
+      var v = (d[p + ch] - lo[ch]) * 255 / (hi[ch] - lo[ch]);
+      v = ((v / 255 - 0.5) * contrast + 0.5) * 255;
+      return v;
+    });
+    var gray = 0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2];
+    for (var ch2 = 0; ch2 < 3; ch2++) {
+      var out = gray + (rgb[ch2] - gray) * saturation;
+      d[p + ch2] = Math.max(0, Math.min(255, out));
+    }
+  }
+  ctx.putImageData(imageData, 0, 0);
+  return new Promise(function (resolve) {
+    c.toBlob(function (blob) { resolve({ blob: blob, width: w, height: h }); }, "image/jpeg", 0.9);
+  });
+}
+
+function storageUpload(bucket, path, blob, contentType) {
+  var encoded = path.split("/").map(encodeURIComponent).join("/");
+  return fetch(SUPABASE_URL + "/storage/v1/object/" + bucket + "/" + encoded, {
+    method: "POST",
+    headers: { "apikey": ANON_KEY, "Authorization": "Bearer " + adminToken(), "Content-Type": contentType || "application/octet-stream", "x-upsert": "true" },
+    body: blob
+  }).then(function (r) {
+    return r.text().then(function (txt) {
+      if (!r.ok) { var msg = txt; try { msg = JSON.parse(txt).message || txt; } catch (e) {} throw new Error("Storage upload failed (" + r.status + "): " + msg); }
+      return true;
+    });
+  });
+}
+function publicStorageUrl(bucket, path) {
+  return SUPABASE_URL + "/storage/v1/object/public/" + bucket + "/" + path.split("/").map(encodeURIComponent).join("/");
+}
+function safeName(name) { return name.toLowerCase().replace(/[^a-z0-9.\-_]+/g, "-").replace(/-+/g, "-"); }
+
+function handleFiles(fileList, proj, album) {
+  var list = document.getElementById("upload-list");
+  var files = Array.prototype.slice.call(fileList).filter(function (f) { return f.type.indexOf("image/") === 0; });
+  if (!files.length) { list.innerHTML = '<p class="error-text">No image files were found in that selection.</p>'; return; }
+  var chain = Promise.resolve();
+  files.forEach(function (file) {
+    chain = chain.then(function () { return uploadOne(file, proj, album, list); });
+  });
+  return chain;
+}
+
+function uploadOne(file, proj, album, list) {
+  var row = document.createElement("div");
+  row.className = "upload-row";
+  row.innerHTML = '<span class="up-name">' + esc(file.name) + '</span><span class="up-state">Reading photo…</span>';
+  list.appendChild(row);
+  var state = row.querySelector(".up-state");
+  function setState(t, isErr) { state.textContent = t; row.classList.toggle("error", !!isErr); }
+  var objectUrl = URL.createObjectURL(file);
+  return loadImageFrom(objectUrl, false).then(function (img) {
+    var metrics = imageMetrics(img);
+    setState("Enhancing…");
+    return enhanceImage(img).then(function (enh) { return { metrics: metrics, enh: enh }; });
+  }).then(function (res) {
+    var flagReason = null;
+    if (res.metrics.sharp < 15) flagReason = "Looks blurry";
+    var dupCheck = Promise.resolve();
+    if (!flagReason) {
+      dupCheck = Promise.all(adminPhotos.map(metricsForPhoto)).then(function () {
+        for (var i = 0; i < adminPhotos.length; i++) {
+          var m = photoMetrics[adminPhotos[i].id];
+          if (m && m.hash && hamming(m.hash, res.metrics.hash) <= 6) { flagReason = "Possible duplicate"; break; }
+        }
+      });
+    }
+    return dupCheck.then(function () { return { metrics: res.metrics, enh: res.enh, flagReason: flagReason }; });
+  }).then(function (res) {
+    var fname = safeName(file.name);
+    var stem = fname.replace(/\.[^.]+$/, "");
+    var originalPath = album.album_code + "/" + fname;
+    var cleanedPath = album.album_code + "/" + stem + "-enhanced.jpg";
+    setState("Uploading original…");
+    return storageUpload("evergreen-photos", originalPath, file, file.type).then(function () {
+      setState("Uploading enhanced version…");
+      return storageUpload("evergreen-public", cleanedPath, res.enh.blob, "image/jpeg");
+    }).then(function () {
+      return nextSortOrder().then(function (ord) {
+        return rest("photos", { method: "POST", token: adminToken(), prefer: "return=representation", body: {
+          project_id: proj.id, album_id: album.id,
+          original_storage_path: originalPath, cleaned_storage_path: cleanedPath,
+          external_url: publicStorageUrl("evergreen-public", cleanedPath),
+          sort_order: ord,
+          enhancement_status: res.flagReason ? "flagged" : "enhanced",
+          flag_reason: res.flagReason,
+          width: res.enh.width, height: res.enh.height
+        }});
+      });
+    }).then(function (rows) {
+      if (rows && rows[0]) { adminPhotos.push(rows[0]); photoMetrics[rows[0].id] = res.metrics; }
+      setState(res.flagReason ? "Done · flagged: " + res.flagReason : "Done · enhanced");
+      renderPhotoGrid(album);
+    });
+  }).catch(function (err) {
+    setState("Error: " + err.message, true);
+  }).then(function () { URL.revokeObjectURL(objectUrl); });
+}
+
+/* ----- Arrange ----- */
+function draftWriteUp(proj) {
+  var parts = [];
+  parts.push((proj.event_date ? "On " + fmtDate(proj.event_date) + ", " : "") + "family and friends gathered" +
+    (proj.location ? " in " + proj.location : "") + " to celebrate " + proj.client_name + ".");
+  parts.push("This album tells the story of the " + (proj.event_type ? String(proj.event_type).toLowerCase() : "day") +
+    " as it happened, from the first quiet moments to the celebration at the end.");
+  parts.push("Every photograph was taken by Mr. William and carefully enhanced and arranged by Evergreen Photography.");
+  parts.push("We hope these pages bring the day back to life, every time you open them.");
+  return parts.join(" ");
+}
+
+function arrangeAlbum(proj, album) {
+  var out = document.getElementById("text-result");
+  out.innerHTML = '<p class="sub">Analysing photos…</p>';
+  Promise.all(adminPhotos.map(metricsForPhoto)).then(function () {
+    var sorted = adminPhotos.slice().sort(function (a, b) {
+      var fa = a.enhancement_status === "flagged" ? 1 : 0;
+      var fb = b.enhancement_status === "flagged" ? 1 : 0;
+      if (fa !== fb) return fa - fb;
+      var sa = photoMetrics[a.id] ? photoMetrics[a.id].sharp : 0;
+      var sb = photoMetrics[b.id] ? photoMetrics[b.id].sharp : 0;
+      return sb - sa;
+    });
+    var cover = sorted.filter(function (p) { return p.enhancement_status !== "flagged"; })[0] || sorted[0] || null;
+    adminPhotos = sorted;
+    var jobs = sorted.map(function (p, i) {
+      return patch("photos?id=eq." + p.id, { sort_order: i, is_cover: cover && p.id === cover.id });
+    });
+    if (cover) jobs.push(patch("albums?id=eq." + album.id, { cover_photo_id: cover.id }));
+    var wroteDraft = false;
+    if (!album.write_up) {
+      var draft = draftWriteUp(proj);
+      wroteDraft = true;
+      jobs.push(patch("albums?id=eq." + album.id, { write_up: draft }).then(function () {
+        album.write_up = draft;
+        var ta = document.getElementById("wu-text"); if (ta) ta.value = draft;
+      }));
+    }
+    return Promise.all(jobs).then(function () {
+      sorted.forEach(function (p, i) { p.sort_order = i; p.is_cover = cover && p.id === cover.id; });
+      if (cover) album.cover_photo_id = cover.id;
+      out.innerHTML = '<p class="success-text">Album arranged. The sharpest photo is on the cover and flagged photos are at the end.' + (wroteDraft ? " A write-up was drafted for you; edit it above if you like." : "") + '</p>';
+      renderPhotoGrid(album);
+    });
+  }).catch(function (err) {
+    out.innerHTML = '<p class="error-text">Arrange did not finish: ' + esc(err.message) + '</p>';
+  });
+}
+
 
 function renderAdminLogin() {
   app.innerHTML = '<div class="admin-wrap"><div class="admin-card" style="max-width:480px;margin:40px auto">' +
