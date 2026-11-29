@@ -775,7 +775,7 @@ function renderProjectView(main) {
         '<button class="btn small" type="submit">Create album</button><div id="fa-result"></div></form></div>');
 
   var picker = document.getElementById("album-picker");
-  if (picker) picker.addEventListener("change", function () { adminUI.albumId = picker.value; adminPhotos = []; renderAdminShell(); renderProjectView(main); });
+  if (picker) picker.addEventListener("change", function () { adminUI.albumId = picker.value; adminPhotos = []; renderAdminShell(); renderAdminMain(); });
   var fa = document.getElementById("first-album-form");
   if (fa) fa.addEventListener("submit", function (e) {
     e.preventDefault();
@@ -791,7 +791,7 @@ function renderProjectView(main) {
   if (!album) return;
 
   Array.prototype.forEach.call(main.querySelectorAll("[data-tab]"), function (b) {
-    b.addEventListener("click", function () { adminUI.section = b.getAttribute("data-tab"); renderAdminShell(); renderProjectView(main); });
+    b.addEventListener("click", function () { adminUI.section = b.getAttribute("data-tab"); renderAdminShell(); renderAdminMain(); });
   });
 
   var section = document.getElementById("project-section");
@@ -1275,7 +1275,8 @@ function arrangeAlbum(proj, album) {
 
 
 function renderAdminLogin() {
-  app.innerHTML = '<div class="admin-wrap"><div class="admin-card" style="max-width:480px;margin:40px auto">' +
+  app.innerHTML = '<div class="admin-wrap"><div class="admin-card login-card">' +
+    '<div class="gate-kicker">Evergreen Photography</div>' +
     '<h2>Admin sign in</h2><p class="sub">For Mr. William only. Clients never need an account: they open their album link.</p>' +
     (CONFIG_OK ? "" : configNotice()) +
     '<form id="login-form"><div class="field"><label for="login-email">Email</label><input id="login-email" type="email" required autocomplete="username"></div>' +
