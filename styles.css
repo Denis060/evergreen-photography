@@ -4,6 +4,7 @@
   --paper:#faf8f4; --frame:#ffffff; --ink:#22301f; --heading:#1d3b2a;
   --gold-deep:#8a6d3b; --meta:#7c7a72; --paper-line:#e6dfd0;
   --frame-shadow:0 10px 34px rgba(29,59,42,.13);
+  --frame-hold:#efe9dd;
   --bg:#faf8f4; --surface:#ffffff; --surface-2:#f3f0e9;
   --text:#22301f; --muted:#6f6a61; --faint:#a39c8f;
   --line:#e3ded2; --accent:#1d3b2a; --accent-text:#ffffff;
@@ -15,6 +16,7 @@ html[data-theme="dark"]{
   --paper:#16241b; --frame:#1e2f23; --ink:#ece7db; --heading:#f2ede1;
   --gold-deep:#c2a468; --meta:#a79f8d; --paper-line:#2c3a2f;
   --frame-shadow:0 10px 34px rgba(0,0,0,.45);
+  --frame-hold:#28351f;
   --bg:#16241b; --surface:#1e2f23; --surface-2:#243829;
   --text:#ece7db; --muted:#a8a294; --faint:#767165;
   --line:#2c3a2f; --accent:#cfe0d2; --accent-text:#14211a;
@@ -106,7 +108,9 @@ body.immersive .admin-side{top:0;height:100vh;height:100dvh}
 
 /* Print frame: every photo is a print on paper — white mount, soft shadow, square corners */
 .print-frame{background:var(--frame);padding:10px;box-shadow:var(--frame-shadow)}
-.print-frame img{width:100%;display:block}
+.print-frame img{width:100%;display:block;background:var(--frame-hold)}
+.photo .print-frame img{opacity:0;transition:opacity .6s ease}
+.photo .print-frame img.img-in{opacity:1}
 
 /* Text action: letterspaced words with a gold underline, 44px tap area */
 .text-action{display:inline-flex;align-items:center;justify-content:center;background:none;border:none;border-bottom:1px solid var(--gold);border-radius:0;color:var(--heading);font-family:var(--sans);font-size:.82rem;font-weight:600;letter-spacing:.26em;text-transform:uppercase;padding:10px 4px 7px;min-height:44px;cursor:pointer}

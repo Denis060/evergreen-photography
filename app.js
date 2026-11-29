@@ -27,21 +27,34 @@ function albumLink(code) {
 function isNarrowScreen() {
   try { return !!(window.matchMedia && window.matchMedia("(max-width: 640px)").matches); } catch (e) { return false; }
 }
-/* Smaller, faster variants for slow connections. Only Unsplash URLs are
-   rewritten (their w=/q= params); every other URL (Supabase public storage,
-   admin-added URLs) passes through untouched. Full-size originals are still
-   used for the lightbox and downloads. */
+/* Smaller, faster variants for slow connections. Unsplash URLs are resized
+   via their w=/q= params; Supabase public-storage URLs are resized via the
+   storage render endpoint (/render/image/public/ + width/quality params,
+   ~5x smaller than the originals). Every other URL passes through
+   untouched. Full-size originals are still used for the lightbox and
+   downloads, which read external_url directly. */
 function imgUrl(url, width) {
   if (!url) return url || "";
-  if (url.indexOf("images.unsplash.com") === -1) return url;
   var w = width || 1200;
-  var q = w <= 900 ? 70 : 80;
-  var out = url;
-  if (/[?&]w=\d+/.test(out)) out = out.replace(/([?&]w=)\d+/, "$1" + w);
-  else out += (out.indexOf("?") === -1 ? "?w=" : "&w=") + w;
-  if (/[?&]q=\d+/.test(out)) out = out.replace(/([?&]q=)\d+/, "$1" + q);
-  else out += "&q=" + q;
-  return out;
+  if (url.indexOf("images.unsplash.com") !== -1) {
+    var q = w <= 900 ? 70 : 80;
+    var out = url;
+    if (/[?&]w=\d+/.test(out)) out = out.replace(/([?&]w=)\d+/, "$1" + w);
+    else out += (out.indexOf("?") === -1 ? "?w=" : "&w=") + w;
+    if (/[?&]q=\d+/.test(out)) out = out.replace(/([?&]q=)\d+/, "$1" + q);
+    else out += "&q=" + q;
+    return out;
+  }
+  if (url.indexOf("/storage/v1/object/public/") !== -1) {
+    var sq = w <= 700 ? 70 : 80;
+    var sb = url.replace("/storage/v1/object/public/", "/storage/v1/render/image/public/");
+    if (/[?&]width=\d+/.test(sb)) sb = sb.replace(/([?&]width=)\d+/, "$1" + w);
+    else sb += (sb.indexOf("?") === -1 ? "?width=" : "&width=") + w;
+    if (/[?&]quality=\d+/.test(sb)) sb = sb.replace(/([?&]quality=)\d+/, "$1" + sq);
+    else sb += "&quality=" + sq;
+    return sb;
+  }
+  return url;
 }
 function shareOrCopy(text, btn) {
   if (navigator.share) {
@@ -309,11 +322,26 @@ function buildAlbumView(album, chapters, photos, project, container, opts) {
   function photoFigure(p, cls, width) {
     var w = width || (isNarrowScreen() ? 900 : 1200);
     return '<figure class="photo ' + (cls || "") + '">' +
-      '<div class="print-frame"><img src="' + esc(imgUrl(p.external_url || "", w)) + '" alt="' + esc(p.caption || "") + '" loading="lazy" decoding="async" data-lightbox="' + esc(p.id) + '"></div>' +
+      '<div class="print-frame"><img src="' + esc(imgUrl(p.external_url || "", w)) + '" alt="' + esc(p.caption || "") + '" loading="lazy" decoding="async" data-lightbox="' + esc(p.id) + '" onload="this.classList.add(\'img-in\')"></div>' +
       '<figcaption><span>' + esc(p.caption || "") + '</span><span class="photo-actions">' +
       '<button type="button" class="icon-btn" data-fav="' + esc(p.id) + '" aria-label="Save as favourite" title="Favourite">' + heartSvg() + '</button>' +
       '<button type="button" class="icon-btn" data-dl="' + esc(p.id) + '" aria-label="Download this photo" title="Download">' + downloadSvg() + '</button>' +
       '</span></figcaption></figure>';
+  }
+
+  // Srcs a page will request, at the exact widths renderPage uses, so the
+  // next page can be warmed in the browser cache while this one is read.
+  function pageSrcs(pg) {
+    if (!pg) return [];
+    if (pg.type === "cover") return cover && cover.external_url ? [imgUrl(cover.external_url, isNarrowScreen() ? 900 : 1600)] : [];
+    if (pg.type === "writeup") return cover && cover.external_url ? [imgUrl(cover.external_url, 900)] : [];
+    if (pg.type === "thanks") return [];
+    var w = pg.type === "hero" ? (isNarrowScreen() ? 900 : 1200) : 900;
+    return pg.photos.map(function (p) { return imgUrl(p.external_url || "", w); }).filter(Boolean);
+  }
+  function prefetchNextPage() {
+    if (state.mode !== "book") return;
+    pageSrcs(pages[state.page + 1]).forEach(function (src) { var im = new Image(); im.src = src; });
   }
 
   function renderPage() {
@@ -361,6 +389,7 @@ function buildAlbumView(album, chapters, photos, project, container, opts) {
     if (dlAll) dlAll.addEventListener("click", function () { downloadAll(photos, isPreview ? null : album.id); });
     var noteForm = q("#note-form");
     if (noteForm) noteForm.addEventListener("submit", submitNote);
+    prefetchNextPage();
   }
 
   function submitNote(e) {
@@ -954,7 +983,7 @@ function renderPhotoGrid(album) {
   if (!adminPhotos.length) { grid.innerHTML = '<p class="sub">No photos yet. Add the first ones above.</p>'; return; }
   grid.innerHTML = adminPhotos.map(function (p, i) {
     return '<div class="ap-card' + (p.is_hidden ? " is-hidden" : "") + '" draggable="true" data-drag="' + esc(p.id) + '">' +
-      '<div class="ap-img">' + (p.external_url ? '<img src="' + esc(p.external_url) + '" alt="" loading="lazy">' : '<div class="ap-noimg">No image</div>') +
+      '<div class="ap-img">' + (p.external_url ? '<img src="' + esc(imgUrl(p.external_url, 400)) + '" alt="" loading="lazy">' : '<div class="ap-noimg">No image</div>') +
       (p.is_cover ? '<span class="ap-badge cover-badge">Cover</span>' : "") +
       (p.is_hidden ? '<span class="ap-badge hidden-badge">Hidden</span>' : "") + '</div>' +
       (p.flag_reason ? '<div class="ap-flag">' + esc(p.flag_reason) + '</div>' : "") +
