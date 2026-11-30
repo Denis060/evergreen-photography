@@ -188,6 +188,40 @@ body.immersive .admin-side{top:0;height:100vh;height:100dvh}
 /* One-time hint on the first book visit */
 .book-hint{margin:18px auto 0;text-align:center;font-size:11px;letter-spacing:.24em;text-transform:uppercase;color:var(--meta);animation:hintIn 1.2s ease}
 @keyframes hintIn{from{opacity:0}to{opacity:1}}
+/* Fixed book size: the spread/single container carries an inline
+   aspect-ratio from the album's chosen book size, so the frame is the
+   same size on every page. Each page fills that box exactly; content
+   fits inside the page (frames flex, long text scrolls internally)
+   and never resizes the book. These rules intentionally override the
+   viewport-height sizings used before the fixed size existed. */
+.book-single .book-page{height:100%}
+.book .book-page{display:flex;flex-direction:column;overflow:hidden}
+.book .book-page .page-inner{flex:1 1 auto;min-height:0;width:100%;display:flex;flex-direction:column}
+.book .book-page .cover{flex:1 1 auto;min-height:0;width:100%;display:flex;flex-direction:column}
+.book .book-page .cover-frame{flex:1 1 auto;min-height:0;display:flex}
+.book .book-page .cover-frame img,.preview-frame .book .book-page .cover-frame img{flex:1 1 auto;min-height:0;height:100%;object-fit:cover}
+.book .book-page .bl,.book .book-page .layout-hero,.book .book-page .layout-pair,.book .book-page .layout-collage{flex:1 1 auto;min-height:0}
+.book .book-page .bl,.book .book-page .layout-pair,.book .book-page .layout-collage{grid-auto-rows:1fr}
+.book .book-page figure.photo{min-height:0;min-width:0}
+.book .book-page .layout-hero figure.photo{height:100%}
+.book .book-page figure.photo .print-frame{flex:1 1 auto;min-height:0;display:flex;flex-direction:column;overflow:hidden}
+.book .book-page figure.photo .print-frame img{flex:1 1 auto;min-height:0;height:100%;max-height:none;object-fit:cover}
+.book .book-page .bl-trio{height:auto}
+.book .book-page .chapter-head{flex:0 0 auto}
+.book .book-page .writeup-body{flex:1 1 auto;min-height:0;overflow:auto}
+.book .book-page .writeup-frame{flex:0 1 auto;min-height:0;display:flex;flex-direction:column}
+.book .book-page .writeup-frame img{flex:1 1 auto;min-height:0;height:100%;object-fit:cover}
+.book .book-page .thankyou-page{overflow:auto}
+/* The cover's vertical rhythm tightens inside the book so the whole
+   title page, foot line included, fits even a short landscape page;
+   the photo frame takes whatever height remains. */
+.book .book-page .cover{padding:8px 0 2px}
+.book .book-page .cover-kicker{margin-bottom:6px}
+.book .book-page .cover h1{margin-top:8px;font-size:1.55rem}
+.book .book-page .gold-rule{margin:6px auto}
+.book .book-page .cover-ways{margin-top:8px;font-size:10px;letter-spacing:.13em}
+.book .book-page .cover-ways button{font-size:10px;letter-spacing:.13em;min-height:30px}
+.book .book-page .cover-foot{margin-top:10px}
 .page-inner{max-width:920px;margin:0 auto}
 .writeup-page{text-align:center;padding:56px 6vw}
 .writeup-page .kicker{letter-spacing:.3em;text-transform:uppercase;font-size:.75rem;color:var(--gold-deep)}
@@ -261,6 +295,8 @@ html[data-theme="dark"] .thankyou-page .actions .btn{background:var(--gold);bord
 .grid-photos .print-frame{padding:7px}
 .grid-photos figure.photo img{width:100%;aspect-ratio:1;object-fit:cover}
 .grid-photos figcaption{font-size:.92rem;padding-top:7px}
+/* Grid toolbar: downloads live here now (the book is view-only) */
+.grid-toolbar{display:flex;justify-content:flex-end;margin-bottom:20px}
 
 /* Password gate: the first screen a client sees, built phone-first */
 .gate-wrap{display:flex;align-items:center;justify-content:center;min-height:calc(100vh - 190px);min-height:calc(100dvh - 190px);padding:18px 0 8px}
@@ -482,13 +518,31 @@ body.admin-mode .app{max-width:none;padding:0}
 .dg-col{display:flex;flex-direction:column;gap:2px;flex:1}
 .dg-col i{flex:1}
 .bd-preview{max-width:540px;margin:0 auto}
-.bd-preview .print-frame{padding:6px}
+.bd-preview .print-frame{padding:6px;overflow:hidden}
 .bd-preview .print-frame img{max-height:270px}
 .bd-preview.bl-full-portrait{max-width:210px}
 .bd-preview.bl-pair-landscape{max-width:540px}
 .bd-preview.bl-pair-landscape .print-frame img{max-height:180px}
 .bd-preview.bl-trio{--trio-h:270px}
+/* Book size picker: five quiet options with ratio diagrams */
+.bd-size-row{margin:16px 0 4px}
+.bd-size-label{display:block;font-size:.78rem;letter-spacing:.18em;text-transform:uppercase;color:var(--gold-deep);font-weight:600;margin-bottom:8px}
+.bd-sizes{display:flex;gap:8px;flex-wrap:wrap}
+.bd-size-btn{display:flex;flex-direction:column;align-items:center;gap:6px;background:var(--frame);border:1px solid var(--paper-line);padding:8px 12px;cursor:pointer;border-radius:2px;color:var(--meta);font-size:.72rem;letter-spacing:.08em;text-transform:uppercase}
+.bd-size-btn:hover{border-color:var(--gold);color:var(--heading)}
+.bd-size-btn.active{border-color:var(--gold);box-shadow:inset 0 -2px 0 var(--gold);color:var(--heading)}
+.bd-size-box{display:flex;align-items:center;justify-content:center;width:36px;height:28px}
+.bd-size-box i{display:block;background:var(--gold-deep);opacity:.45;border-radius:1px}
+.bd-size-btn.active .bd-size-box i{opacity:.9}
 .bd-slot{position:relative;cursor:pointer;min-width:0}
+.bd-slot.filled{cursor:grab;touch-action:none}
+.bd-slot.selected{outline:2px solid var(--gold);outline-offset:2px}
+.bd-change{position:absolute;left:6px;bottom:6px;z-index:2;background:var(--frame);border:1px solid var(--gold);color:var(--heading);font-size:.68rem;letter-spacing:.08em;text-transform:uppercase;padding:5px 9px;border-radius:2px;cursor:pointer}
+.bd-change:hover{background:var(--gold);color:#fff}
+.bd-adjust{display:flex;gap:16px;align-items:center;flex-wrap:wrap;margin-top:14px;padding-top:12px;border-top:1px solid var(--paper-line)}
+.bd-adjust-label{color:var(--meta);font-size:.88rem}
+.bd-zoom-label{display:flex;gap:8px;align-items:center;font-size:.76rem;letter-spacing:.12em;text-transform:uppercase;color:var(--muted)}
+.bd-zoom-label input[type="range"]{width:170px;accent-color:var(--gold-deep)}
 .bd-slot.empty{display:flex;align-items:center;justify-content:center;border:1.5px dashed var(--paper-line);background:var(--surface-2);color:var(--meta);min-height:110px;padding:10px}
 .bd-slot.empty:hover{border-color:var(--gold);color:var(--heading)}
 .bd-slot.picking{outline:2px solid var(--gold);outline-offset:2px}

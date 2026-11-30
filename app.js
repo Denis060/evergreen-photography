@@ -334,6 +334,54 @@ var BOOK_LAYOUTS = {
   "trio": { name: "Trio", slots: 3 }
 };
 var BOOK_LAYOUT_ORDER = ["full-landscape", "full-portrait", "pair-portrait", "pair-landscape", "hero-mix", "trio"];
+/* ----- book sizes -----
+   The admin picks the book's page shape (albums.book_size); the client
+   book then presents every page in that one fixed shape, the way Canva
+   fixes a design's dimensions. ratio = width/height of ONE page. */
+var BOOK_SIZES = {
+  "square": { name: "Square 1:1", ratio: 1, ar: "1/1" },
+  "portrait-45": { name: "Portrait 4×5", ratio: 0.8, ar: "4/5" },
+  "portrait-34": { name: "Portrait 3×4", ratio: 0.75, ar: "3/4" },
+  "landscape-54": { name: "Landscape 5×4", ratio: 1.25, ar: "5/4" },
+  "landscape-32": { name: "Landscape 3×2", ratio: 1.5, ar: "3/2" }
+};
+var BOOK_SIZE_ORDER = ["square", "portrait-45", "portrait-34", "landscape-54", "landscape-32"];
+function bookSizeOf(album) { return (album && BOOK_SIZES[album.book_size]) ? album.book_size : "portrait-45"; }
+function bookPageRatio(album) { return BOOK_SIZES[bookSizeOf(album)].ratio; }
+function fmtRatio(n) { return String(Math.round(n * 1000) / 1000); }
+/* Per-photo crop adjustment inside a designed page: x/y are percent
+   offsets (-50..50), s is zoom (1..3). One transform string builder is
+   shared by the client book and the designer preview, so the crop the
+   admin makes is exactly the crop clients see. */
+function clampNum(v, lo, hi) {
+  v = typeof v === "number" ? v : parseFloat(v);
+  if (!isFinite(v)) return null;
+  return Math.min(hi, Math.max(lo, v));
+}
+function round2(v) { return Math.round(v * 100) / 100; }
+function adjustTransform(a) {
+  if (!a) return "";
+  return "translate(" + a.x + "%, " + a.y + "%) scale(" + a.s + ")";
+}
+/* Validate an adjust map against the photo ids actually on a page:
+   entries for other photos are dropped, values are clamped, and the
+   identity adjustment (0, 0, 1) is dropped as a no-op. Returns null
+   when nothing remains. */
+function cleanAdjustMap(raw, idsOnPage) {
+  if (!raw || typeof raw !== "object") return null;
+  var out = {};
+  Object.keys(raw).forEach(function (id) {
+    if (idsOnPage.indexOf(id) === -1) return;
+    var a = raw[id];
+    if (!a || typeof a !== "object") return;
+    var x = clampNum(a.x, -50, 50), y = clampNum(a.y, -50, 50), s = clampNum(a.s, 1, 3);
+    if (x === null || y === null || s === null) return;
+    x = round2(x); y = round2(y); s = round2(s);
+    if (x === 0 && y === 0 && s === 1) return;
+    out[id] = { x: x, y: y, s: s };
+  });
+  return Object.keys(out).length ? out : null;
+}
 /* Shape of each slot, for the designer's crop warnings. "any" never warns. */
 var BOOK_SLOT_SHAPES = {
   "full-landscape": ["wide"],
@@ -372,7 +420,7 @@ function resolveLayoutPages(album, chapters, photos) {
     var resolved = entry.photos.map(function (id) { return byId[id]; }).filter(Boolean);
     if (!resolved.length) return;
     var ch = chapterOf(resolved[0]);
-    out.push({ type: "layout", layout: entry.layout, photos: resolved, chapter: ch, chapterFirst: ch !== prevChapter });
+    out.push({ type: "layout", layout: entry.layout, photos: resolved, chapter: ch, chapterFirst: ch !== prevChapter, adjust: cleanAdjustMap(entry.adjust, resolved.map(function (p) { return p.id; })) });
     prevChapter = ch;
   });
   return out;
@@ -498,13 +546,17 @@ function buildAlbumView(album, chapters, photos, project, container, opts) {
 
   var state = { page: 0, mode: "book", faved: {} };
 
-  function photoFigure(p, cls, width) {
+  /* opts.noDl renders the figure view-only (Book mode: favourites stay,
+     downloads go). opts.adjust applies the admin's saved crop transform. */
+  function photoFigure(p, cls, width, opts) {
+    opts = opts || {};
     var w = width || (isNarrowScreen() ? 900 : 1200);
+    var tf = opts.adjust ? ' style="transform:' + adjustTransform(opts.adjust) + '"' : "";
     return '<figure class="photo ' + (cls || "") + '">' +
-      '<div class="print-frame"><img src="' + esc(imgUrl(p.external_url || "", w)) + '" alt="' + esc(p.caption || "") + '" loading="lazy" decoding="async" data-lightbox="' + esc(p.id) + '" onload="this.classList.add(\'img-in\')"></div>' +
+      '<div class="print-frame"><img src="' + esc(imgUrl(p.external_url || "", w)) + '" alt="' + esc(p.caption || "") + '" loading="lazy" decoding="async" data-lightbox="' + esc(p.id) + '"' + tf + ' onload="this.classList.add(\'img-in\')"></div>' +
       '<figcaption><span>' + esc(p.caption || "") + '</span><span class="photo-actions">' +
       '<button type="button" class="icon-btn" data-fav="' + esc(p.id) + '" aria-label="Save as favourite" title="Favourite">' + heartSvg() + '</button>' +
-      '<button type="button" class="icon-btn" data-dl="' + esc(p.id) + '" aria-label="Download this photo" title="Download">' + downloadSvg() + '</button>' +
+      (opts.noDl ? "" : '<button type="button" class="icon-btn" data-dl="' + esc(p.id) + '" aria-label="Download this photo" title="Download">' + downloadSvg() + '</button>') +
       '</span></figcaption></figure>';
   }
 
@@ -607,7 +659,7 @@ function buildAlbumView(album, chapters, photos, project, container, opts) {
       html = '<div class="page-inner thankyou-page"><div class="kicker" style="letter-spacing:.3em;text-transform:uppercase;font-size:.72rem;color:var(--gold)">With thanks</div>' +
         '<h2>Thank You</h2><p class="note-text">' + esc(album.thank_you_note || "Thank you for trusting Evergreen Photography with your memories. It was a pleasure to photograph your day.") + '</p>' +
         '<p style="color:var(--muted)">Photography by Mr. William · Evergreen Photography</p>' +
-        '<div class="actions"><button class="btn" id="download-all-btn" type="button">Download All Photos</button></div>' +
+        '<p class="note-text" style="font-size:1rem">To download the photos, open the Grid view — the book itself is for reading.</p>' +
         '<form id="note-form" class="note-form"><h3>Leave a note for Mr. William</h3>' +
         '<div class="field"><label for="note-name">Your name</label><input id="note-name" type="text"></div>' +
         '<div class="field"><label for="note-text">Your note</label><textarea id="note-text" rows="3" required></textarea></div>' +
@@ -616,13 +668,13 @@ function buildAlbumView(album, chapters, photos, project, container, opts) {
       var lhead = pg.chapterFirst ? '<div class="chapter-head"><div class="rule"></div><h2>' + esc(pg.chapter) + '</h2><p>Chapter</p></div>' : "";
       var lw = pg.layout === "full-landscape" ? (isNarrowScreen() ? 900 : 1200) : 900;
       html = '<div class="page-inner">' + lhead + '<div class="bl bl-' + pg.layout + '">' +
-        pg.photos.map(function (p, i) { return photoFigure(p, "slot slot-" + i, lw); }).join("") + '</div></div>';
+        pg.photos.map(function (p, i) { return photoFigure(p, "slot slot-" + i, lw, { noDl: true, adjust: pg.adjust ? pg.adjust[p.id] : null }); }).join("") + '</div></div>';
     } else {
       var head = pg.chapterFirst ? '<div class="chapter-head"><div class="rule"></div><h2>' + esc(pg.chapter) + '</h2><p>Chapter</p></div>' : "";
       var cls = pg.type === "hero" ? "layout-hero" : (pg.type === "pair" ? "layout-pair" : "layout-collage");
       var pageW = pg.type === "hero" ? (isNarrowScreen() ? 900 : 1200) : 900;
       html = '<div class="page-inner">' + head + '<div class="' + cls + '">' +
-        pg.photos.map(function (p) { return photoFigure(p, "tile", pageW); }).join("") + '</div></div>';
+        pg.photos.map(function (p) { return photoFigure(p, "tile", pageW, { noDl: true }); }).join("") + '</div></div>';
     }
     return html;
   }
@@ -650,13 +702,18 @@ function buildAlbumView(album, chapters, photos, project, container, opts) {
     if (h) h.remove();
   }
 
+  /* The frame's aspect is fixed by the album's chosen book size: a
+     single page is the page ratio, a spread is two pages side by side.
+     Every page fills that same box, so turning a page never resizes
+     the book. */
   function bookHtml() {
+    var r = bookPageRatio(album);
     var inner;
     if (spreadActive()) {
       var sp = spreadOf(spreadStartFor(state.page));
-      inner = '<div class="book-spread">' + pageSlot(sp.left, "left") + pageSlot(sp.right, "right") + "</div>";
+      inner = '<div class="book-spread" style="aspect-ratio:' + fmtRatio(2 * r) + '">' + pageSlot(sp.left, "left") + pageSlot(sp.right, "right") + "</div>";
     } else {
-      inner = '<div class="book-single">' + pageSlot(state.page, "single") + "</div>";
+      inner = '<div class="book-single" style="aspect-ratio:' + fmtRatio(r) + '">' + pageSlot(state.page, "single") + "</div>";
     }
     return '<div class="book"><div class="book-board"><div class="book-pages">' + inner + "</div></div>" + hintHtml() + "</div>";
   }
@@ -773,12 +830,18 @@ function buildAlbumView(album, chapters, photos, project, container, opts) {
   }
 
   function renderGrid() {
-    q("#album-body").innerHTML = groups.map(function (g) {
+    var gridHtml = groups.map(function (g) {
       return '<div class="grid-chapter"><h3>' + esc(g.title) + '</h3><div class="grid-photos">' +
         g.photos.map(function (p) { return photoFigure(p, "", 600); }).join("") + '</div></div>';
-    }).join("") || '<div class="empty">No photos in this album yet.</div>';
+    }).join("");
+    /* Downloads live in the Grid (and Story): the toolbar carries the
+       one solid Download All button for this view. */
+    var toolbar = photos.length ? '<div class="grid-toolbar"><button class="btn" id="download-all-btn" type="button">Download All Photos</button></div>' : "";
+    q("#album-body").innerHTML = toolbar + (gridHtml || '<div class="empty">No photos in this album yet.</div>');
     q("#page-count").textContent = photos.length + " photos";
     wirePhotoActions();
+    var dlAll = q("#download-all-btn");
+    if (dlAll) dlAll.addEventListener("click", function () { downloadAll(photos, isPreview ? null : album.id); });
   }
 
   function wirePhotoActions() {
@@ -1237,6 +1300,7 @@ function renderProjectView(main) {
    clients until "Save design" writes albums.book_layout. Entering the
    section always restarts from the saved design (or the auto design). */
 var bookWork = null, bookSaved = null, bookDirty = false, bookPicker = null, bookChapters = [], bookAlbumId = null;
+var bookSelected = null, bookCurrentAlbum = null;
 
 function bookVisiblePhotos() { return adminPhotos.filter(function (p) { return !p.is_hidden; }); }
 function bookPhotoById(id) { return adminPhotos.filter(function (p) { return p.id === id; })[0] || null; }
@@ -1254,13 +1318,34 @@ function sanitizeBookLayout(raw, byId) {
     entry.photos.forEach(function (id) {
       if (byId[id] && !seen[id]) { seen[id] = 1; ids.push(id); }
     });
-    out.push({ layout: entry.layout, photos: ids.slice(0, BOOK_LAYOUTS[entry.layout].slots) });
+    ids = ids.slice(0, BOOK_LAYOUTS[entry.layout].slots);
+    var page = { layout: entry.layout, photos: ids };
+    var adj = cleanAdjustMap(entry.adjust, ids);
+    if (adj) page.adjust = adj;
+    out.push(page);
   });
   return out.length ? out : null;
 }
 function bookStatusText() {
-  if (bookSaved) return bookDirty ? "Unsaved changes · clients still see the saved design" : "Saved design · clients see exactly these pages";
-  return bookDirty ? "Auto-designed · not saved yet" : "Automatic · the book designs itself until you save a design";
+  var sizePart = bookCurrentAlbum ? "Book size: " + BOOK_SIZES[bookSizeOf(bookCurrentAlbum)].name + " · " : "";
+  if (bookSaved) return sizePart + (bookDirty ? "Unsaved changes · clients still see the saved design" : "Saved design · clients see exactly these pages");
+  return sizePart + (bookDirty ? "Auto-designed · not saved yet" : "Automatic · the book designs itself until you save a design");
+}
+/* The working copy's crop adjustment for one photo on one page. */
+function getAdjust(pg, photoId) {
+  var a = pg && pg.adjust && pg.adjust[photoId];
+  if (a) {
+    var x = clampNum(a.x, -50, 50), y = clampNum(a.y, -50, 50), s = clampNum(a.s, 1, 3);
+    if (x !== null && y !== null && s !== null) return { x: x, y: y, s: s };
+  }
+  return { x: 0, y: 0, s: 1 };
+}
+function setAdjust(pg, photoId, x, y, s) {
+  x = round2(clampNum(x, -50, 50)); y = round2(clampNum(y, -50, 50)); s = round2(clampNum(s, 1, 3));
+  if (!pg.adjust) pg.adjust = {};
+  if (x === 0 && y === 0 && s === 1) delete pg.adjust[photoId];
+  else pg.adjust[photoId] = { x: x, y: y, s: s };
+  if (!Object.keys(pg.adjust).length) delete pg.adjust;
 }
 function layoutDiagram(layout) {
   switch (layout) {
@@ -1277,6 +1362,8 @@ function layoutDiagram(layout) {
 function renderBookSection(section, proj, album) {
   section.innerHTML = '<div class="admin-card"><h2>Book Designer</h2><p class="sub">Loading the book…</p></div>';
   bookPicker = null;
+  bookSelected = null;
+  bookCurrentAlbum = album;
   Promise.all([
     rest("photos?album_id=eq." + album.id + "&select=*&order=sort_order.asc", { token: adminToken() }),
     rest("chapters?album_id=eq." + album.id + "&select=*&order=sort_order.asc", { token: adminToken() }).catch(function () { return []; })
@@ -1302,10 +1389,20 @@ function renderBookDesigner() {
   if (!host || !bookWork) return;
   var placed = bookPlacedMap();
   var unplaced = bookVisiblePhotos().filter(function (p) { return !placed[p.id]; });
+  var curSize = bookSizeOf(bookCurrentAlbum);
+  var sizePicker =
+    '<div class="bd-size-row"><span class="bd-size-label">Book size</span><div class="bd-sizes">' +
+    BOOK_SIZE_ORDER.map(function (k) {
+      var s = BOOK_SIZES[k];
+      var box = s.ratio < 1 ? 'height:26px;aspect-ratio:' + s.ar : (s.ratio === 1 ? 'width:24px;aspect-ratio:' + s.ar : 'width:32px;aspect-ratio:' + s.ar);
+      return '<button type="button" class="bd-size-btn' + (k === curSize ? " active" : "") + '" data-bd-size="' + k + '"><span class="bd-size-box"><i style="' + box + '"></i></span>' + esc(s.name) + '</button>';
+    }).join("") + '</div>' +
+    '<p class="sub">The size saves on its own and fixes the shape of every page in the client book.</p></div>';
   host.innerHTML =
     '<div class="admin-card bd-head"><h2>Book Designer</h2>' +
     '<p class="sub" id="bd-status">' + esc(bookStatusText()) + '</p>' +
     '<p class="sub">Design the photo pages of this album. The cover, write-up and thank-you pages are added automatically, and Grid and Story always show every photo. Until you save a design, the book designs itself from the photo order.</p>' +
+    sizePicker +
     '<div class="bd-actions">' +
       '<button type="button" class="btn ghost small" data-bd-autodesign>Auto-design</button>' +
       '<button type="button" class="btn small" data-bd-save>Save design</button>' +
@@ -1322,6 +1419,7 @@ function renderBookDesigner() {
       : '<p class="sub">Every photo is placed in the book.</p>') +
     '</div>' +
     '<div class="bd-addpage"><button type="button" class="btn ghost" data-bd-addpage>Add page</button></div>';
+  wireBookAdjust();
 }
 
 function bookPageCard(pg, idx) {
@@ -1329,10 +1427,14 @@ function bookPageCard(pg, idx) {
   for (var s = 0; s < slots; s++) {
     var p = pg.photos[s] ? bookPhotoById(pg.photos[s]) : null;
     var picking = bookPicker && bookPicker.page === idx && bookPicker.slot === s;
+    var selected = bookSelected && bookSelected.page === idx && bookSelected.slot === s;
     if (p) {
-      slotHtml += '<div class="bd-slot slot-' + s + ' filled' + (picking ? " picking" : "") + '" data-bd-slot data-page="' + idx + '" data-slot="' + s + '">' +
-        '<div class="print-frame"><img src="' + esc(imgUrl(p.external_url || "", 400)) + '" alt="" loading="lazy"></div>' +
+      var adj = pg.adjust && pg.adjust[p.id] ? pg.adjust[p.id] : null;
+      var tf = adj ? ' style="transform:' + adjustTransform(adj) + '"' : "";
+      slotHtml += '<div class="bd-slot slot-' + s + ' filled' + (picking ? " picking" : "") + (selected ? " selected" : "") + '" data-bd-slot data-page="' + idx + '" data-slot="' + s + '">' +
+        '<div class="print-frame"><img src="' + esc(imgUrl(p.external_url || "", 400)) + '" alt="" loading="lazy"' + tf + '></div>' +
         '<button type="button" class="bd-x" data-bd-remove data-page="' + idx + '" data-slot="' + s + '" aria-label="Remove this photo from the slot">&times;</button>' +
+        (selected ? '<button type="button" class="bd-change" data-bd-change data-page="' + idx + '" data-slot="' + s + '">Change photo</button>' : "") +
         (slotMismatch(pg.layout, s, p) ? '<div class="bd-note">shape mismatch — it will crop</div>' : "") +
         '</div>';
     } else {
@@ -1352,8 +1454,22 @@ function bookPageCard(pg, idx) {
     '</span></div>' +
     '<div class="bd-diagrams">' + diagrams + '</div>' +
     '<div class="bl bl-' + pg.layout + ' bd-preview">' + slotHtml + '</div>' +
+    bookAdjustBarHtml(pg, idx) +
     (bookPicker && bookPicker.page === idx ? bookPickerHtml(idx) : "") +
     '</div>';
+}
+
+/* The adjust bar for the page whose filled slot is selected: drag the
+   photo inside its frame to reposition it, zoom with the slider, or
+   reset back to the plain cover-crop. */
+function bookAdjustBarHtml(pg, idx) {
+  if (!bookSelected || bookSelected.page !== idx) return "";
+  var photoId = pg.photos[bookSelected.slot];
+  if (!photoId) return "";
+  var cur = getAdjust(pg, photoId);
+  return '<div class="bd-adjust"><span class="bd-adjust-label">Adjust this photo: drag it inside its frame to reposition it.</span>' +
+    '<label class="bd-zoom-label">Zoom <input type="range" min="1" max="3" step="0.01" value="' + cur.s + '" data-bd-zoom aria-label="Zoom"></label>' +
+    '<button type="button" class="btn ghost small" data-bd-reset>Reset</button></div>';
 }
 
 function bookPickerHtml(pageIdx) {
@@ -1392,8 +1508,11 @@ function bookSetLayout(pageIdx, layout) {
   if (!page || !BOOK_LAYOUTS[layout] || page.layout === layout) return;
   page.layout = layout;
   page.photos = page.photos.slice(0, BOOK_LAYOUTS[layout].slots);
+  var adj = cleanAdjustMap(page.adjust, page.photos);
+  if (adj) page.adjust = adj; else delete page.adjust;
   bookDirty = true;
   if (bookPicker && bookPicker.page === pageIdx) bookPicker = null;
+  if (bookSelected && bookSelected.page === pageIdx) bookSelected = null;
 }
 function bookMovePage(idx, dir) {
   var j = idx + dir;
@@ -1401,10 +1520,16 @@ function bookMovePage(idx, dir) {
   var tmp = bookWork[idx]; bookWork[idx] = bookWork[j]; bookWork[j] = tmp;
   bookDirty = true;
   bookPicker = null;
+  bookSelected = null;
 }
 function bookSaveDesign(album) {
   var cleaned = bookWork.filter(function (pg) { return pg.photos.length; })
-    .map(function (pg) { return { layout: pg.layout, photos: pg.photos.slice() }; });
+    .map(function (pg) {
+      var out = { layout: pg.layout, photos: pg.photos.slice() };
+      var adj = cleanAdjustMap(pg.adjust, out.photos);
+      if (adj) out.adjust = adj;
+      return out;
+    });
   var value = cleaned.length ? cleaned : null;
   patch("albums?id=eq." + album.id, { book_layout: value }).then(function () {
     album.book_layout = value;
@@ -1421,6 +1546,22 @@ function bookSaveDesign(album) {
     if (out) out.innerHTML = '<p class="error-text">The design could not be saved: ' + esc(err.message) + '</p>';
   });
 }
+/* The book size saves on its own PATCH, independent of the design:
+   picking a size immediately fixes the client book's page shape. */
+function bookSetSize(album, size) {
+  if (!BOOK_SIZES[size]) return;
+  if (bookSizeOf(album) === size) { renderBookDesigner(); return; }
+  patch("albums?id=eq." + album.id, { book_size: size }).then(function () {
+    album.book_size = size;
+    renderBookDesigner();
+    var out = document.getElementById("bd-result");
+    if (out) out.innerHTML = '<p class="success-text">Book size saved: ' + BOOK_SIZES[size].name + '. Every page of the client book now presents at this fixed size.</p>';
+  }).catch(function (err) {
+    renderBookDesigner();
+    var out = document.getElementById("bd-result");
+    if (out) out.innerHTML = '<p class="error-text">The book size could not be saved: ' + esc(err.message) + '</p>';
+  });
+}
 function bookUseAutomatic(album) {
   patch("albums?id=eq." + album.id, { book_layout: null }).then(function () {
     album.book_layout = null;
@@ -1428,6 +1569,7 @@ function bookUseAutomatic(album) {
     bookWork = autoDesignBook(bookVisiblePhotos(), bookChapters);
     bookDirty = false;
     bookPicker = null;
+    bookSelected = null;
     renderBookDesigner();
     var out = document.getElementById("bd-result");
     if (out) out.innerHTML = '<p class="success-text">Back to automatic. The book designs itself until you save a design.</p>';
@@ -1441,11 +1583,33 @@ function wireBookDesigner(section, proj, album) {
   section.addEventListener("click", function (e) {
     if (!e.target.closest) return;
     var t;
-    if ((t = e.target.closest("[data-bd-remove]"))) { bookRemoveSlot(+t.getAttribute("data-page"), +t.getAttribute("data-slot")); bookPicker = null; renderBookDesigner(); return; }
+    if ((t = e.target.closest("[data-bd-size]"))) { bookSetSize(album, t.getAttribute("data-bd-size")); return; }
+    if ((t = e.target.closest("[data-bd-remove]"))) {
+      var rp = +t.getAttribute("data-page");
+      bookRemoveSlot(rp, +t.getAttribute("data-slot")); bookPicker = null;
+      if (bookSelected && bookSelected.page === rp) bookSelected = null;
+      renderBookDesigner(); return;
+    }
+    if ((t = e.target.closest("[data-bd-change]"))) { bookPicker = { page: +t.getAttribute("data-page"), slot: +t.getAttribute("data-slot") }; renderBookDesigner(); return; }
+    if ((t = e.target.closest("[data-bd-reset]"))) {
+      if (bookSelected) {
+        var rpg = bookWork[bookSelected.page];
+        var rpid = rpg && rpg.photos[bookSelected.slot];
+        if (rpg && rpid && rpg.adjust) {
+          delete rpg.adjust[rpid];
+          if (!Object.keys(rpg.adjust).length) delete rpg.adjust;
+          bookDirty = true;
+        }
+      }
+      renderBookDesigner(); return;
+    }
     if ((t = e.target.closest("[data-bd-pick]"))) { if (bookPicker) { bookAssign(bookPicker.page, bookPicker.slot, t.getAttribute("data-bd-pick")); bookPicker = null; renderBookDesigner(); } return; }
     if ((t = e.target.closest("[data-bd-picker-close]"))) { bookPicker = null; renderBookDesigner(); return; }
     if ((t = e.target.closest("[data-bd-slot]"))) {
       var pg = +t.getAttribute("data-page"), sl = +t.getAttribute("data-slot");
+      /* A filled slot is selected and panned by the pointer wiring in
+         wireBookAdjust; only an empty slot opens the picker directly. */
+      if (bookWork[pg] && bookWork[pg].photos[sl]) return;
       if (bookPicker && bookPicker.page === pg && bookPicker.slot === sl) bookPicker = null;
       else bookPicker = { page: pg, slot: sl };
       renderBookDesigner(); return;
@@ -1453,12 +1617,76 @@ function wireBookDesigner(section, proj, album) {
     if ((t = e.target.closest("[data-bd-diagram]"))) { bookSetLayout(+t.getAttribute("data-page"), t.getAttribute("data-layout")); renderBookDesigner(); return; }
     if ((t = e.target.closest("[data-bd-up]"))) { bookMovePage(+t.getAttribute("data-bd-up"), -1); renderBookDesigner(); return; }
     if ((t = e.target.closest("[data-bd-down]"))) { bookMovePage(+t.getAttribute("data-bd-down"), 1); renderBookDesigner(); return; }
-    if ((t = e.target.closest("[data-bd-delpage]"))) { bookWork.splice(+t.getAttribute("data-bd-delpage"), 1); bookDirty = true; bookPicker = null; renderBookDesigner(); return; }
+    if ((t = e.target.closest("[data-bd-delpage]"))) { bookWork.splice(+t.getAttribute("data-bd-delpage"), 1); bookDirty = true; bookPicker = null; bookSelected = null; renderBookDesigner(); return; }
     if ((t = e.target.closest("[data-bd-addpage]"))) { bookWork.push({ layout: "full-landscape", photos: [] }); bookDirty = true; renderBookDesigner(); return; }
-    if ((t = e.target.closest("[data-bd-autodesign]"))) { bookWork = autoDesignBook(bookVisiblePhotos(), bookChapters); bookDirty = true; bookPicker = null; renderBookDesigner(); return; }
+    if ((t = e.target.closest("[data-bd-autodesign]"))) { bookWork = autoDesignBook(bookVisiblePhotos(), bookChapters); bookDirty = true; bookPicker = null; bookSelected = null; renderBookDesigner(); return; }
     if ((t = e.target.closest("[data-bd-save]"))) { bookSaveDesign(album); return; }
     if ((t = e.target.closest("[data-bd-useauto]"))) { bookUseAutomatic(album); return; }
   });
+}
+
+/* Pointer wiring for the designer's crop adjustment, (re)attached after
+   every designer render: dragging a filled slot pans its photo under
+   the fixed frame (percent offsets, clamped), a plain click selects the
+   slot, and the zoom slider scales the selected photo. Live updates
+   touch only the preview image; the working copy is updated in step
+   and marked dirty, and the full re-render happens once, at drag end. */
+function wireBookAdjust() {
+  var host = document.getElementById("book-designer");
+  if (!host || !bookWork) return;
+  Array.prototype.forEach.call(host.querySelectorAll(".bd-slot.filled"), function (el) {
+    el.addEventListener("pointerdown", function (e) {
+      if (e.target.closest && e.target.closest("button")) return;
+      var page = +el.getAttribute("data-page"), slot = +el.getAttribute("data-slot");
+      var pg = bookWork[page];
+      var photoId = pg && pg.photos[slot];
+      var img = el.querySelector("img");
+      if (!pg || !photoId || !img) return;
+      var rect = el.getBoundingClientRect();
+      var w = rect.width || 1, hgt = rect.height || 1;
+      var startX = e.clientX, startY = e.clientY;
+      var cur = getAdjust(pg, photoId);
+      var moved = false;
+      function onMove(ev) {
+        var dx = ev.clientX - startX, dy = ev.clientY - startY;
+        if (!moved && Math.abs(dx) + Math.abs(dy) < 4) return;
+        moved = true;
+        var nx = clampNum(cur.x + dx / w * 100, -50, 50);
+        var ny = clampNum(cur.y + dy / hgt * 100, -50, 50);
+        setAdjust(pg, photoId, nx, ny, cur.s);
+        img.style.transform = adjustTransform(getAdjust(pg, photoId));
+      }
+      function onUp() {
+        window.removeEventListener("pointermove", onMove);
+        window.removeEventListener("pointerup", onUp);
+        var changed = moved || !bookSelected || bookSelected.page !== page || bookSelected.slot !== slot;
+        if (moved) bookDirty = true;
+        if (changed) { bookSelected = { page: page, slot: slot }; renderBookDesigner(); }
+      }
+      window.addEventListener("pointermove", onMove);
+      window.addEventListener("pointerup", onUp);
+    });
+  });
+  var zoom = host.querySelector("[data-bd-zoom]");
+  if (zoom) {
+    zoom.addEventListener("input", function () {
+      if (!bookSelected) return;
+      var pg = bookWork[bookSelected.page];
+      var photoId = pg && pg.photos[bookSelected.slot];
+      if (!pg || !photoId) return;
+      var cur = getAdjust(pg, photoId);
+      var s = clampNum(parseFloat(zoom.value), 1, 3);
+      if (s === null) return;
+      setAdjust(pg, photoId, cur.x, cur.y, s);
+      var card = zoom.closest(".bd-page");
+      var slotEl = card && card.querySelector('[data-bd-slot][data-slot="' + bookSelected.slot + '"]');
+      var img = slotEl && slotEl.querySelector("img");
+      if (img) img.style.transform = adjustTransform(getAdjust(pg, photoId));
+      bookDirty = true;
+      var st = document.getElementById("bd-status");
+      if (st) st.textContent = bookStatusText();
+    });
+  }
 }
 
 /* ----- Preview (inside the admin shell) ----- */
