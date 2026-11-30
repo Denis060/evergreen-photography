@@ -109,6 +109,57 @@ document.getElementById("theme-toggle").addEventListener("click", function () {
 function adminSession() {
   try { var s = JSON.parse(localStorage.getItem("evergreen_admin_session") || "null"); return s && s.access_token ? s : null; } catch (e) { return null; }
 }
+function saveAdminSession(s) {
+  try { localStorage.setItem("evergreen_admin_session", JSON.stringify(s)); } catch (e) {}
+}
+function clearAdminSession() {
+  try { localStorage.removeItem("evergreen_admin_session"); } catch (e) {}
+}
+/* One-shot flag: when a session dies of old age, the login screen explains
+   why — once — instead of the admin silently showing an empty studio. */
+var sessionExpiredNotice = false;
+function expireAdminSession() {
+  clearAdminSession();
+  sessionExpiredNotice = true;
+  renderAdminLogin();
+}
+function refreshAdminSession(s) {
+  return fetch(SUPABASE_URL + "/auth/v1/token?grant_type=refresh_token", {
+    method: "POST",
+    headers: { "apikey": ANON_KEY, "Content-Type": "application/json" },
+    body: JSON.stringify({ refresh_token: s.refresh_token })
+  }).then(function (r) { return r.json().then(function (data) { return { ok: r.ok, data: data }; }); })
+    .then(function (res) {
+      if (!res.ok || !res.data.access_token) return false;
+      saveAdminSession({
+        access_token: res.data.access_token,
+        refresh_token: res.data.refresh_token || s.refresh_token,
+        email: s.email,
+        expires_at: Date.now() + (res.data.expires_in || 3600) * 1000
+      });
+      return true;
+    })
+    .catch(function () { return false; });
+}
+/* Access tokens live about an hour. Before any admin data loads, renew a
+   token that is expired or about to expire using the stored refresh_token.
+   Resolves true when a usable session exists; on unrecoverable expiry it
+   clears the session, shows the login screen with the expiry notice, and
+   resolves false. */
+function ensureAdminSession() {
+  var s = adminSession();
+  if (!s) return Promise.resolve(false);
+  if (s.expires_at && s.expires_at - Date.now() > 120000) return Promise.resolve(true);
+  if (s.refresh_token) {
+    return refreshAdminSession(s).then(function (ok) {
+      if (ok) return true;
+      expireAdminSession();
+      return false;
+    });
+  }
+  expireAdminSession();
+  return Promise.resolve(false);
+}
 function rest(path, opts) {
   opts = opts || {};
   var token = opts.token || ANON_KEY;
@@ -926,21 +977,35 @@ function waLink(album) {
 function renderAdmin() {
   var s = adminSession();
   if (!s) { renderAdminLogin(); return; }
-  renderAdminShell();
-  loadAdminData().then(function () { renderAdminMain(); }).catch(function (err) {
-    var m = document.getElementById("admin-main");
-    if (m) m.innerHTML = '<div class="notice">Dashboard could not be loaded: ' + esc(err.message) + '</div>';
+  ensureAdminSession().then(function (ok) {
+    if (!ok) return; // expired: expireAdminSession() already showed the login screen
+    renderAdminShell();
+    loadAdminData().then(function () { renderAdminMain(); }).catch(function (err) {
+      if (err && err.status === 401) return; // loadAdminData already routed to login-with-notice
+      var m = document.getElementById("admin-main");
+      if (m) m.innerHTML = '<div class="notice">Dashboard could not be loaded: ' + esc(err.message) + '</div>';
+    });
   });
 }
 
 function loadAdminData() {
   var t = adminToken();
+  var authFailed = false;
   return Promise.all([
-    rest("projects?select=*&order=created_at.desc", { token: t }).catch(function () { return []; }),
+    rest("projects?select=*&order=created_at.desc", { token: t }).catch(function (err) {
+      if (err && err.status === 401) authFailed = true;
+      return [];
+    }),
     rest("albums?select=*&order=created_at.desc", { token: t }).catch(function () { return []; }),
     rest("sharing_settings?select=*", { token: t }).catch(function () { return []; }),
     rest("photos?select=id", { token: t, count: true, prefer: "count=exact" }).catch(function () { return { total: 0 }; })
   ]).then(function (res) {
+    if (authFailed) {
+      /* A 401 here means the token died mid-session. Never render the
+         tolerant empty lists — that reads as "all my work is gone". */
+      expireAdminSession();
+      var err = new Error("Session expired"); err.status = 401; throw err;
+    }
     adminData.projects = res[0] || [];
     adminData.albums = res[1] || [];
     adminData.sharing = {};
@@ -1871,9 +1936,12 @@ function arrangeAlbum(proj, album) {
 
 
 function renderAdminLogin() {
+  var expiredHtml = sessionExpiredNotice ? '<div class="notice" id="session-expired-notice">Your session expired. Please sign in again — your projects and photos are safe.</div>' : "";
+  sessionExpiredNotice = false;
   app.innerHTML = '<div class="admin-wrap"><div class="admin-card login-card">' +
     '<div class="gate-kicker">Evergreen Photography</div>' +
     '<h2>Admin sign in</h2><p class="sub">For Mr. William only. Clients never need an account: they open their album link.</p>' +
+    expiredHtml +
     (CONFIG_OK ? "" : configNotice()) +
     '<form id="login-form"><div class="field"><label for="login-email">Email</label><input id="login-email" type="email" required autocomplete="username"></div>' +
     '<div class="field"><label for="login-pass">Password</label><input id="login-pass" type="password" required autocomplete="current-password"></div>' +
@@ -1892,7 +1960,7 @@ function renderAdminLogin() {
           document.getElementById("login-error").innerHTML = '<p class="error-text">Sign in failed. Please check the email and password. Note: if no admin user has been created yet in Supabase Auth for Evergreen, no login will work until that user is created.</p>';
           return;
         }
-        try { localStorage.setItem("evergreen_admin_session", JSON.stringify({ access_token: res.data.access_token, email: email, expires_at: Date.now() + (res.data.expires_in || 3600) * 1000 })); } catch (err) {}
+        saveAdminSession({ access_token: res.data.access_token, refresh_token: res.data.refresh_token || null, email: email, expires_at: Date.now() + (res.data.expires_in || 3600) * 1000 });
         renderAdmin();
       })
       .catch(function () {
