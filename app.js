@@ -50,8 +50,16 @@ function imgUrl(url, width) {
   if (url.indexOf("/storage/v1/object/public/") !== -1) {
     var sq = w <= 700 ? 70 : 80;
     var sb = url.replace("/storage/v1/object/public/", "/storage/v1/render/image/public/");
+    /* This render endpoint CROPS to the requested box (cover) when only a
+       width is given — width alone returns a centre slice at full height.
+       A square box with resize=contain scales the whole photo, aspect
+       intact, long edge = w. Never request width without height+contain. */
     if (/[?&]width=\d+/.test(sb)) sb = sb.replace(/([?&]width=)\d+/, "$1" + w);
     else sb += (sb.indexOf("?") === -1 ? "?width=" : "&width=") + w;
+    if (/[?&]height=\d+/.test(sb)) sb = sb.replace(/([?&]height=)\d+/, "$1" + w);
+    else sb += "&height=" + w;
+    if (/[?&]resize=\w+/.test(sb)) sb = sb.replace(/([?&]resize=)\w+/, "$1contain");
+    else sb += "&resize=contain";
     if (/[?&]quality=\d+/.test(sb)) sb = sb.replace(/([?&]quality=)\d+/, "$1" + sq);
     else sb += "&quality=" + sq;
     return sb;
