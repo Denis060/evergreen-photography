@@ -77,6 +77,20 @@ function heartSvg() {
 function downloadSvg() {
   return '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M12 4v11m0 0l-4-4m4 4l4-4M5 20h14"/></svg>';
 }
+function shareSvg() {
+  return '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M12 15V4.2m0 0L8.2 8M12 4.2L15.8 8"/><path d="M5 12.5V19a1.5 1.5 0 001.5 1.5h11A1.5 1.5 0 0019 19v-6.5"/></svg>';
+}
+/* Bottom-bar icons (phone album navigation): thin outline glyphs in
+   the same hand as the heart/download marks above. */
+function bookTabSvg() {
+  return '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 6.2C10.3 4.8 8.2 4.2 5.7 4.2H4v13.6h1.7c2.5 0 4.6.6 6.3 2 1.7-1.4 3.8-2 6.3-2H20V4.2h-1.7c-2.5 0-4.6.6-6.3 2z"/><path d="M12 6.2v13.6"/></svg>';
+}
+function galleryTabSvg() {
+  return '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="3.5" y="4.5" width="17" height="15" rx="1.5"/><circle cx="9" cy="9.8" r="1.5"/><path d="M4 17.8l4.6-4.1 3.4 3 3-2.6 5 4.4"/></svg>';
+}
+function storyTabSvg() {
+  return '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="3.5" y="4.5" width="17" height="15" rx="1.5"/><path d="M10.3 8.7l5 3.3-5 3.3z" fill="currentColor" stroke="none"/></svg>';
+}
 function copyText(text, btn) {
   function done() { if (btn) { var o = btn.textContent; btn.textContent = "Copied"; setTimeout(function () { btn.textContent = o; }, 1600); } }
   function fallback() {
@@ -655,6 +669,58 @@ function buildAlbumView(album, chapters, photos, project, container, opts) {
 
   var state = { page: 0, mode: "book", faved: {}, overview: false, opened: false };
 
+  /* ----- favourites: this visitor's own record -----
+     The hearts have always kept their state in state.faved and
+     mirrored each new favourite into the favorites table. The
+     Favourites view needs that record to survive the session, so it
+     is also kept in localStorage under the album's id — this
+     visitor's own list on this device, no login invented. The admin
+     preview keeps its hearts in memory only: it must not write the
+     photographer's own record, nor the database. */
+  var favKey = "evergreen_favs_" + album.id;
+  if (!isPreview) {
+    try {
+      var savedFavs = JSON.parse(localStorage.getItem(favKey) || "[]");
+      if (Array.isArray(savedFavs)) savedFavs.forEach(function (id) { if (typeof id === "string") state.faved[id] = 1; });
+    } catch (e) {}
+  }
+  function saveFavs() {
+    if (isPreview) return;
+    try { localStorage.setItem(favKey, JSON.stringify(Object.keys(state.faved))); } catch (e) {}
+  }
+  function favPhotos() { return photos.filter(function (p) { return state.faved[p.id]; }); }
+  /* One toggle for every heart in the album — book pages, Grid,
+     Favourites, the viewer (through viewerCtx below) — so the state
+     can never disagree between surfaces. Un-hearting is a real
+     toggle: the local record drops the photo, the database row is
+     removed best-effort, and if the Favourites view is on screen it
+     re-renders without the photo. */
+  function toggleFav(id) {
+    var now = !state.faved[id];
+    if (now) state.faved[id] = 1; else delete state.faved[id];
+    saveFavs();
+    Array.prototype.forEach.call(container.querySelectorAll('[data-fav="' + id + '"]'), function (b) { b.classList.toggle("faved", now); });
+    if (!isPreview) {
+      if (now) {
+        rest("favorites", { method: "POST", prefer: "return=minimal", body: { album_id: album.id, photo_id: id } }).catch(function () {});
+        logEvent(album.id, "favorite", id);
+      } else {
+        rest("favorites?album_id=eq." + album.id + "&photo_id=eq." + encodeURIComponent(id), { method: "DELETE", prefer: "return=minimal" }).catch(function () {});
+      }
+    }
+    if (state.mode === "favs") renderFavs();
+    return now;
+  }
+  /* What the photo viewer needs from the album: the share target
+     and the shared favourite state. */
+  function viewerCtx() {
+    return {
+      code: album.album_code,
+      isFaved: function (id) { return !!state.faved[id]; },
+      toggleFav: function (id) { return toggleFav(id); }
+    };
+  }
+
   /* opts.noDl renders the figure view-only (Book mode: favourites stay,
      downloads go). opts.adjust applies the admin's saved crop transform. */
   function photoFigure(p, cls, width, opts) {
@@ -702,11 +768,53 @@ function buildAlbumView(album, chapters, photos, project, container, opts) {
   var flipping = false;
   var lastSpreadState = null;
 
+  /* ----- phone layout -----
+     The mobile redesign (bottom navigation, the clean cover screen,
+     the solid Open Album button) is driven by a class on the album
+     container, not by CSS media queries, so the admin's phone-width
+     Client Preview — a narrow frame inside a wide window — gets
+     exactly the phone treatment a real phone gets. A frame counts
+     as a phone when it is at most 640px wide (the preview's phone
+     frame always qualifies), or when the window itself is a
+     landscape phone: short (at most 500px tall) and turned sideways. */
+  function landscapeShortViewport() {
+    try { return !!(window.matchMedia && window.matchMedia("(orientation: landscape)").matches && window.innerHeight <= 500); } catch (e) { return false; }
+  }
+  function phoneLayout() {
+    if (isPreview && typeof adminUI !== "undefined" && adminUI.previewWidth === "phone") return true;
+    var w = 0;
+    try { w = container.clientWidth || 0; } catch (e) {}
+    if (w && w <= 640) return true;
+    return landscapeShortViewport();
+  }
+  /* Chrome state as classes on the album container: phone-ui (the
+     mobile redesign), land-ui (a landscape phone, where the spread
+     fits by height), album-closed (the book is shut — on phones the
+     top bar leaves the cover screen entirely). Called after every
+     render that changes any of the three. */
+  function syncUiClasses() {
+    container.classList.toggle("phone-ui", phoneLayout());
+    container.classList.toggle("land-ui", landscapeShortViewport());
+    container.classList.toggle("album-closed", state.mode === "book" && !state.opened);
+  }
+  function syncTabbar() {
+    Array.prototype.forEach.call(qa(".album-tabbar [data-tab]"), function (b) {
+      b.classList.toggle("active", b.getAttribute("data-tab") === state.mode);
+    });
+  }
+
   function bookSpread() {
     if (isPreview && typeof adminUI !== "undefined" && adminUI.previewWidth === "phone") return false;
     var w = 0;
     try { w = container.clientWidth || 0; } catch (e) {}
-    if (w) return w >= 900;
+    if (w >= 900) return true;
+    /* Landscape phones never reach 900px wide, yet two pages side by
+       side is exactly what turning the phone sideways promises: the
+       spread is admitted from 640px of container when the viewport
+       is a short landscape one, and the .land-ui rules fit the
+       book's height to the viewport instead. */
+    if (w >= 640 && landscapeShortViewport()) return true;
+    if (w) return false;
     try { return !!(window.matchMedia && window.matchMedia("(min-width: 900px)").matches); } catch (e) { return false; }
   }
   function spreadActive() { return state.mode === "book" && bookSpread(); }
@@ -898,6 +1006,28 @@ function buildAlbumView(album, chapters, photos, project, container, opts) {
      action under the book, and the book itself is the tap target). */
   function coverBoardHtml() {
     var src = coverBoardSrc();
+    /* On a phone the closed cover keeps its text to the essentials:
+       the title, set large (see .phone-ui .cb-cover h1 in styles.css),
+       and the date alone under the gold rule. The full event line —
+       type, date, place — still prints on the title page inside and
+       on desktop covers; squeezing it onto one small line was what
+       forced the 9.5px type the redesign retires. */
+    if (phoneLayout()) {
+      var dateMeta = project.event_date ? '<div class="cb-meta">' + esc(fmtDate(project.event_date)) + '</div>' : "";
+      if (coverStyle === "bleed" && cover) {
+        return '<div class="cb-cover cb-cover-bleed"><img class="cover-bleed-img" src="' + esc(src) + '" alt="" fetchpriority="high" decoding="async">' +
+          '<div class="cover-bleed-shade"></div>' +
+          '<div class="cover-bleed-text"><div class="cover-kicker">Evergreen Photography</div>' +
+          '<h1>' + esc(album.title) + '</h1>' + dateMeta +
+          '<div class="gold-rule"></div><div class="cover-foot">Photography by Mr. William</div></div></div>';
+      }
+      return '<div class="cb-cover' + (coverStyle === "classic" ? " cb-cover-classic" : "") + '">' +
+        '<div class="cover-kicker">Evergreen Photography</div>' +
+        (cover ? '<div class="print-frame cb-tipon"><img src="' + esc(src) + '" alt="" fetchpriority="high" decoding="async"></div>' : "") +
+        '<h1>' + esc(album.title) + '</h1>' + dateMeta +
+        '<div class="gold-rule"></div>' +
+        '<div class="cb-foot">Photography by Mr. William</div></div>';
+    }
     var metaParts = [];
     if (project.event_type) metaParts.push(esc(project.event_type));
     if (project.event_date) metaParts.push(esc(fmtDate(project.event_date)));
@@ -965,7 +1095,12 @@ function buildAlbumView(album, chapters, photos, project, container, opts) {
     if (!spreadActive()) return null; /* single mode keeps the tuned stage */
     var body = q("#album-body");
     if (!body) return null;
-    body.innerHTML = '<div class="book" style="' + stackVars() + '"><div class="book-board"><div class="book-pages"><div class="stack-l"></div>' +
+    /* The probe book wears the resting book's own classes and vars
+       (is-spread, --sar): on a landscape phone the .land-ui rules
+       fit the resting spread by height, and the closed stage must
+       be solved against THAT spread — probing the natural-width
+       book would align the swing to a spread that never rests. */
+    body.innerHTML = '<div class="book is-spread" style="' + stackVars() + ";--sar:" + fmtRatio(2 * bookPageRatio(album)) + '"><div class="book-board"><div class="book-pages"><div class="stack-l"></div>' +
       spreadDivHtml(spreadOf(0)) + '</div></div></div>';
     var pg = body.querySelector(".book-page.right");
     if (!pg) return null;
@@ -1039,6 +1174,17 @@ function buildAlbumView(album, chapters, photos, project, container, opts) {
     if (aligned && cbAlign.pady) rootStyle += (rootStyle ? ";" : "") + "padding-top:" + cbAlign.pady.toFixed(1) + "px";
     var stageStyle = aligned ? ' style="width:' + cbAlign.stageW.toFixed(1) + "px;margin-top:" + cbAlign.mtop.toFixed(1) + 'px"' : "";
     var bookRatio = aligned ? cbAlign.ratio : r;
+    /* --cbr (the page ratio) rides on the root so the landscape-phone
+       rules can fit the closed stage's width to the short viewport. */
+    rootStyle += (rootStyle ? ";" : "") + "--cbr:" + fmtRatio(r);
+    /* On a phone the way in is one solid button — board green, the
+       album's name for the act, an arrow — where the desktop keeps
+       its quiet text action. The book itself stays a tap target
+       either way (wireClosedBook). */
+    var phone = phoneLayout();
+    var openBtn = phone
+      ? '<button type="button" class="cb-openbtn" id="open-book-btn">Open Album <span class="cb-arr" aria-hidden="true">→</span></button>'
+      : '<button type="button" class="text-action" id="open-book-btn">Open the book</button>';
     return '<div class="book cbook' + (single ? " cb-single" : "") + '"' + (rootStyle ? ' style="' + rootStyle + '"' : "") + '>' +
       '<div class="cb-stage"' + stageStyle + '>' +
         '<div class="cb-shadow"><div class="cb-shadow-fx"></div></div>' +
@@ -1054,7 +1200,7 @@ function buildAlbumView(album, chapters, photos, project, container, opts) {
           '</div>' +
         '</div>' +
       '</div>' +
-      '<div class="cb-openrow"><button type="button" class="text-action" id="open-book-btn">Open the book</button></div>' +
+      '<div class="cb-openrow">' + openBtn + '</div>' +
     '</div>';
   }
   /* A spine only carries the title when it is thick enough to read. */
@@ -1066,6 +1212,7 @@ function buildAlbumView(album, chapters, photos, project, container, opts) {
   function renderClosed() {
     state.overview = false;
     lastSpreadState = spreadActive();
+    syncUiClasses();
     /* Measure the destination spread first (synchronously, before
        any paint) so the closed stage can be built to land on it,
        then refine the built stage against that measurement. */
@@ -1220,6 +1367,7 @@ function buildAlbumView(album, chapters, photos, project, container, opts) {
     closingBook = false;
     state.opened = false;
     state.overview = false;
+    syncUiClasses();
     lastSpreadState = spreadActive();
     var root = q(".cbook");
     if (root) {
@@ -1437,18 +1585,22 @@ function buildAlbumView(album, chapters, photos, project, container, opts) {
   }
   function bookHtml() {
     var inner;
-    if (spreadActive()) {
+    var spread = spreadActive();
+    if (spread) {
       inner = spreadDivHtml(spreadOf(spreadStartFor(state.page)));
     } else {
       inner = singleDivHtml(state.page);
     }
     var decls = boardVarDecls();
-    return '<div class="book" style="' + stackVars() + (decls ? ";" + decls : "") + '"><div class="book-board"><div class="book-pages"><div class="stack-l"></div>' + inner + "</div></div>" + hintHtml() + "</div>";
+    /* --sar (the spread's aspect) lets the landscape-phone rules fit
+       the book's width to the short viewport's height. */
+    return '<div class="book' + (spread ? " is-spread" : "") + '" style="' + stackVars() + (decls ? ";" + decls : "") + ";--sar:" + fmtRatio(2 * bookPageRatio(album)) + '"><div class="book-board"><div class="book-pages"><div class="stack-l"></div>' + inner + "</div></div>" + hintHtml() + "</div>";
   }
 
   function renderPage() {
     state.overview = false;
     lastSpreadState = spreadActive();
+    syncUiClasses();
     q("#album-body").innerHTML = bookHtml();
     q("#page-count").textContent = countText();
     var ovBtn = q("#overview-btn");
@@ -1647,6 +1799,7 @@ function buildAlbumView(album, chapters, photos, project, container, opts) {
   }
 
   function renderGrid() {
+    syncUiClasses();
     var gridHtml = groups.map(function (g) {
       return '<div class="grid-chapter"><h3>' + esc(g.title) + '</h3><div class="grid-photos">' +
         g.photos.map(function (p) { return photoFigure(p, "", 600); }).join("") + '</div></div>';
@@ -1659,6 +1812,35 @@ function buildAlbumView(album, chapters, photos, project, container, opts) {
     wirePhotoActions();
     var dlAll = q("#download-all-btn");
     if (dlAll) dlAll.addEventListener("click", function () { downloadAll(photos, isPreview ? null : album.id); });
+  }
+
+  /* ----- the Favourites view -----
+     The guest's own kept photos, gathered in one place: the framed
+     prints of the Grid, a count, one button that downloads the set,
+     and a way back to browsing when the set is still empty. Tapping
+     a photo opens the viewer on the favourites list itself, so
+     swiping moves among the kept photos. Un-hearting a photo here
+     removes it at once (toggleFav re-renders this view). */
+  function renderFavs() {
+    syncUiClasses();
+    var favs = favPhotos();
+    var head = '<div class="favs-head"><h2>Your favourites</h2><span class="favs-count">' +
+      favs.length + (favs.length === 1 ? " photo" : " photos") + '</span></div>';
+    var html;
+    if (!favs.length) {
+      html = head + '<div class="favs-empty"><p>Nothing here yet. Tap the heart on any photo, and it will be kept here for you.</p>' +
+        '<button class="btn" id="favs-browse" type="button">Browse the gallery</button></div>';
+    } else {
+      html = head + '<div class="grid-toolbar"><button class="btn" id="download-favs-btn" type="button">Download favourites</button></div>' +
+        '<div class="grid-photos">' + favs.map(function (p) { return photoFigure(p, "", 600); }).join("") + '</div>';
+    }
+    q("#album-body").innerHTML = html;
+    q("#page-count").textContent = favs.length + (favs.length === 1 ? " favourite" : " favourites");
+    wirePhotoActions(favs);
+    var dlFavs = q("#download-favs-btn");
+    if (dlFavs) dlFavs.addEventListener("click", function () { downloadAll(favs, isPreview ? null : album.id); });
+    var browse = q("#favs-browse");
+    if (browse) browse.addEventListener("click", function () { setMode("grid"); });
   }
 
   /* ----- all-pages overview -----
@@ -1710,20 +1892,20 @@ function buildAlbumView(album, chapters, photos, project, container, opts) {
     turnTo(target, target > state.page ? "next" : "prev");
   }
 
-  function wirePhotoActions() {
+  /* Wires the photos in the current view. The optional list is the
+     viewer's travelling set: the Grid and the book hand it the whole
+     album, the Favourites view hands it the kept photos, so a tap
+     opens the viewer on the set the guest is actually looking at.
+     Hearts all run through the one toggleFav. */
+  function wirePhotoActions(list) {
+    var viewList = list || photos;
     Array.prototype.forEach.call(qa("[data-lightbox]"), function (img) {
-      img.addEventListener("click", function () { openLightbox(photos, img.getAttribute("data-lightbox")); });
+      img.addEventListener("click", function () { openLightbox(viewList, img.getAttribute("data-lightbox"), viewerCtx()); });
     });
     Array.prototype.forEach.call(qa("[data-fav]"), function (btn) {
       var id = btn.getAttribute("data-fav");
       if (state.faved[id]) btn.classList.add("faved");
-      btn.addEventListener("click", function () {
-        if (state.faved[id]) return;
-        state.faved[id] = 1; btn.classList.add("faved");
-        if (isPreview) return;
-        rest("favorites", { method: "POST", prefer: "return=minimal", body: { album_id: album.id, photo_id: id } }).catch(function () {});
-        logEvent(album.id, "favorite", id);
-      });
+      btn.addEventListener("click", function () { toggleFav(id); });
     });
     Array.prototype.forEach.call(qa("[data-dl]"), function (btn) {
       btn.addEventListener("click", function () {
@@ -1744,10 +1926,13 @@ function buildAlbumView(album, chapters, photos, project, container, opts) {
     });
     var ovBtn = q("#overview-btn");
     if (ovBtn) ovBtn.style.display = mode === "book" ? "" : "none";
+    syncTabbar();
+    syncUiClasses();
     var nav = q("#book-nav");
     if (mode === "book") { nav.style.display = ""; renderBookSurface(); }
     else if (mode === "grid") { nav.style.display = "none"; renderGrid(); }
-    else if (mode === "story") { nav.style.display = ""; renderBookSurface(); openStory(photos); }
+    else if (mode === "favs") { nav.style.display = "none"; renderFavs(); }
+    else if (mode === "story") { nav.style.display = ""; renderBookSurface(); openStory(photos, viewerCtx()); }
   }
 
   container.innerHTML =
@@ -1758,10 +1943,33 @@ function buildAlbumView(album, chapters, photos, project, container, opts) {
     '<button class="share-btn" id="copy-link-btn" type="button">Share</button></div></div>' +
     '<div id="album-body"></div>' +
     '<div class="book-nav" id="book-nav"><button class="page-btn" id="prev-btn" type="button">Previous</button>' +
-    '<span class="page-count" id="page-count"></span><button class="page-btn" id="next-btn" type="button">Next</button></div>';
+    '<span class="page-count" id="page-count"></span><button class="page-btn" id="next-btn" type="button">Next</button>' +
+    '<button class="page-btn pages-btn" id="pages-btn" type="button">Pages</button></div>' +
+    /* The phone bottom bar: the album's five stops in thumb reach.
+       It is in the DOM at every width and shown only under .phone-ui
+       (styles.css); the desktop top bar keeps its own controls. */
+    '<nav class="album-tabbar" aria-label="Album">' +
+    '<button type="button" class="tab-btn" data-tab="book">' + bookTabSvg() + '<span>Book</span></button>' +
+    '<button type="button" class="tab-btn" data-tab="grid">' + galleryTabSvg() + '<span>Gallery</span></button>' +
+    '<button type="button" class="tab-btn" data-tab="story">' + storyTabSvg() + '<span>Story</span></button>' +
+    '<button type="button" class="tab-btn" data-tab="favs">' + heartSvg() + '<span>Favourites</span></button>' +
+    '<button type="button" class="tab-btn" data-tab="share">' + shareSvg() + '<span>Share</span></button>' +
+    '</nav>';
 
   q("#copy-link-btn").addEventListener("click", function () { shareOrCopy(albumLink(album.album_code), this); });
   q("#overview-btn").addEventListener("click", function () { if (state.mode === "book" && state.opened) renderOverview(); });
+  /* On phones the All-pages control moves into the page row (the
+     top bar there carries the title alone). */
+  q("#pages-btn").addEventListener("click", function () { if (state.mode === "book" && state.opened) renderOverview(); });
+  Array.prototype.forEach.call(qa(".album-tabbar [data-tab]"), function (b) {
+    b.addEventListener("click", function () {
+      var t = b.getAttribute("data-tab");
+      if (t === "share") { shareOrCopy(albumLink(album.album_code), null); return; }
+      setMode(t);
+    });
+  });
+  syncTabbar();
+  syncUiClasses();
   /* The album's name has first claim on the top bar. In a narrow
      frame (a phone, or the admin phone preview) the overview control
      shortens to "Pages" and the bar's gaps tighten (see the ≤560px
@@ -1794,12 +2002,27 @@ function buildAlbumView(album, chapters, photos, project, container, opts) {
     else prevAction();
   });
   // If the screen crosses the spread breakpoint (rotation, preview width
-  // switch), re-render so the book shows the right number of pages.
+  // switch), re-render so the book shows the right number of pages. A
+  // crossing of the phone boundary (rotation into landscape, a window
+  // narrowed past 640px, the preview width switch) re-renders whatever
+  // surface is showing, so the phone-only pieces — the solid Open
+  // Album button, the date-only cover, the bottom bar's presence —
+  // always match the frame the guest is holding.
   var resizeTimer = null;
+  var lastPhoneUi = phoneLayout();
   window.addEventListener("resize", function () {
-    if (state.mode !== "book" || !document.contains(container)) return;
+    if (!document.contains(container)) return;
     clearTimeout(resizeTimer);
     resizeTimer = setTimeout(function () {
+      var phone = phoneLayout();
+      if (phone !== lastPhoneUi) {
+        lastPhoneUi = phone;
+        syncUiClasses();
+        if (state.mode === "book") renderBookSurface();
+        else if (state.mode === "grid") renderGrid();
+        else if (state.mode === "favs") renderFavs();
+        return;
+      }
       if (state.mode === "book" && spreadActive() !== lastSpreadState) renderBookSurface();
     }, 180);
   });
@@ -1834,83 +2057,221 @@ function downloadAll(photos, albumId) {
   if (albumId) logEvent(albumId, "download");
 }
 
-/* ---------- overlays: lightbox + story ---------- */
+/* ---------- overlays: the photo viewer (lightbox + story) ----------
+   One surface, two entries. Opened on a single photo (from the book,
+   the Gallery or the Favourites view) it starts paused on that
+   photo; entered as Story it autoplays with its pause control, as
+   before. The chrome is a top row (Close, the counter, the caption —
+   and Pause in Story) and a bottom row (Favourite, Download, Share)
+   over a gradient scrim. On touch, the photo itself is the gesture
+   surface: pinch or double-tap zooms (with pan while zoomed), a
+   horizontal swipe changes photo only when not zoomed, a swipe down
+   dismisses back to the view underneath, and a single tap on the
+   photo — never on a control — hides or returns the chrome. The
+   chrome always returns when the photo changes. */
 function overlayShell(caption) {
   overlayRoot.innerHTML =
-    '<div class="overlay"><div class="overlay-bar"><span class="caption">' + esc(caption || "") + '</span>' +
-    '<span><button class="overlay-btn" data-ov="fav">Favourite</button> <button class="overlay-btn" data-ov="dl">Download</button> ' +
-    '<button class="overlay-btn" data-ov="close">Close</button></span></div>' +
-    '<img class="stage" src="" alt=""><button class="overlay-nav prev" data-ov="prev" aria-label="Previous photo">&#8249;</button>' +
+    '<div class="overlay viewer">' +
+    '<div class="stage-wrap"><img class="stage" src="" alt=""></div>' +
+    '<div class="overlay-bar"><button class="overlay-btn v-close" data-ov="close" aria-label="Close">&times;</button>' +
+    '<span class="viewer-head"><span class="viewer-count"></span><span class="caption">' + esc(caption || "") + '</span></span>' +
+    '<span class="viewer-top-actions"><button class="overlay-btn" data-ov="pause" style="display:none">Pause</button></span></div>' +
+    '<div class="viewer-bottom">' +
+    '<button class="v-action" data-ov="fav" type="button">' + heartSvg() + '<span>Favourite</span></button>' +
+    '<button class="v-action" data-ov="dl" type="button">' + downloadSvg() + '<span>Download</span></button>' +
+    '<button class="v-action" data-ov="share" type="button">' + shareSvg() + '<span>Share</span></button>' +
+    '</div>' +
+    '<button class="overlay-nav prev" data-ov="prev" aria-label="Previous photo">&#8249;</button>' +
     '<button class="overlay-nav next" data-ov="next" aria-label="Next photo">&#8250;</button>' +
     '<div class="story-progress"></div></div>';
   return overlayRoot.firstElementChild;
 }
 function closeOverlay() { stopStory(); overlayRoot.innerHTML = ""; }
 
-function openLightbox(photos, startId) {
-  var list = photos.filter(function (p) { return p.external_url; });
-  var idx = Math.max(0, list.findIndex(function (p) { return p.id === startId; }));
+function openViewer(list, startIdx, opts) {
+  opts = opts || {};
+  var story = !!opts.story;
+  var ctx = opts.ctx || null;
+  if (!list.length) return;
+  stopStory(); /* a previous Story's timer must not outlive its surface */
+  var idx = Math.min(Math.max(0, startIdx || 0), list.length - 1);
   var el = overlayShell("");
+  var img = el.querySelector("img.stage");
+  var paused = false;
+  var scale = 1, tx = 0, ty = 0, chromeOn = true;
+
+  function applyTf(anim) {
+    img.style.transition = anim ? "transform .28s ease" : "none";
+    img.style.transform = "translate(" + tx + "px," + ty + "px) scale(" + scale + ")";
+  }
+  function resetZoom() { scale = 1; tx = 0; ty = 0; img.style.transformOrigin = "50% 50%"; applyTf(false); }
+  function setChrome(v) {
+    chromeOn = v;
+    el.classList.toggle("chrome-off", !v);
+  }
+  function favState() {
+    var p = list[idx];
+    el.querySelector('[data-ov="fav"]').classList.toggle("faved", !!(ctx && p && ctx.isFaved(p.id)));
+  }
+  function progressText() {
+    el.querySelector(".story-progress").textContent = story ? ("Story · " + (idx + 1) + " / " + list.length + (paused ? " · Paused" : "")) : "";
+  }
   function show() {
     var p = list[idx]; if (!p) return;
-    el.querySelector("img.stage").src = p.external_url; // lightbox always gets the full-size original
+    resetZoom();
+    img.src = story ? imgUrl(p.external_url, isNarrowScreen() ? 900 : 1200) : p.external_url;
     el.querySelector(".caption").textContent = p.caption || "";
-    el.querySelector(".story-progress").textContent = (idx + 1) + " / " + list.length;
-    el.querySelector('[data-ov="dl"]').onclick = function () { downloadOne(p.external_url); };
-    el.querySelector('[data-ov="fav"]').onclick = function () {
-      rest("favorites", { method: "POST", prefer: "return=minimal", body: { album_id: p.album_id, photo_id: p.id } }).catch(function () {});
-    };
+    el.querySelector(".viewer-count").textContent = (idx + 1) + " / " + list.length;
+    progressText();
+    favState();
+    setChrome(true);
   }
+  function go(d) { idx = (idx + d + list.length) % list.length; show(); }
+
   el.querySelector('[data-ov="close"]').onclick = closeOverlay;
-  el.querySelector('[data-ov="prev"]').onclick = function () { idx = (idx - 1 + list.length) % list.length; show(); };
-  el.querySelector('[data-ov="next"]').onclick = function () { idx = (idx + 1) % list.length; show(); };
-  // Touch: swipe down closes, swipe left/right moves between photos.
-  var sx = 0, sy = 0;
+  el.querySelector('[data-ov="prev"]').onclick = function () { go(-1); };
+  el.querySelector('[data-ov="next"]').onclick = function () { go(1); };
+  el.querySelector('[data-ov="dl"]').onclick = function () { var p = list[idx]; if (p) downloadOne(p.external_url); };
+  el.querySelector('[data-ov="fav"]').onclick = function () {
+    var p = list[idx];
+    if (ctx && p) { ctx.toggleFav(p.id); favState(); }
+  };
+  el.querySelector('[data-ov="share"]').onclick = function () {
+    if (ctx && ctx.code) shareOrCopy(albumLink(ctx.code), null);
+  };
+  var pauseBtn = el.querySelector('[data-ov="pause"]');
+  if (story) {
+    pauseBtn.style.display = "";
+    pauseBtn.onclick = function () {
+      paused = !paused;
+      pauseBtn.textContent = paused ? "Play" : "Pause";
+      progressText();
+    };
+    // Tap zones: left third = previous, right third = next. The centre
+    // stays clear so the photo itself is never a surprise button.
+    var zonePrev = document.createElement("button");
+    zonePrev.type = "button"; zonePrev.className = "story-zone prev"; zonePrev.setAttribute("aria-label", "Previous photo");
+    var zoneNext = document.createElement("button");
+    zoneNext.type = "button"; zoneNext.className = "story-zone next"; zoneNext.setAttribute("aria-label", "Next photo");
+    el.appendChild(zonePrev); el.appendChild(zoneNext);
+    zonePrev.onclick = function () { go(-1); };
+    zoneNext.onclick = function () { go(1); };
+    stopStory();
+    storyTimer = setInterval(function () { if (!paused && scale <= 1.02) go(1); }, 4000);
+  }
+
+  /* ----- gestures ----- */
+  function tdist(t) {
+    var dx = t[0].clientX - t[1].clientX, dy = t[0].clientY - t[1].clientY;
+    return Math.sqrt(dx * dx + dy * dy) || 1;
+  }
+  function clampPan(v, horiz) {
+    var lim = ((scale - 1) * (horiz ? (img.clientWidth || 300) : (img.clientHeight || 300))) / 2 + 60;
+    return Math.max(-lim, Math.min(lim, v));
+  }
+  function zoomAt(cx, cy) {
+    if (scale > 1) { scale = 1; tx = 0; ty = 0; img.style.transformOrigin = "50% 50%"; applyTf(true); return; }
+    var r = img.getBoundingClientRect();
+    if (r.width && r.height) {
+      var ox = Math.max(0, Math.min(100, ((cx - r.left) / r.width) * 100));
+      var oy = Math.max(0, Math.min(100, ((cy - r.top) / r.height) * 100));
+      img.style.transformOrigin = ox + "% " + oy + "%";
+    }
+    scale = 2.2; tx = 0; ty = 0;
+    applyTf(true);
+  }
+  var g = null, lastTap = null, tapTimer = null, lastTouchEnd = 0;
   el.addEventListener("touchstart", function (e) {
-    if (!e.touches.length) return;
-    sx = e.touches[0].clientX; sy = e.touches[0].clientY;
-  }, { passive: true });
-  el.addEventListener("touchend", function (e) {
-    var t = e.changedTouches && e.changedTouches[0]; if (!t) return;
-    var dx = t.clientX - sx, dy = t.clientY - sy;
-    if (dy > 70 && Math.abs(dy) > Math.abs(dx)) { closeOverlay(); return; }
-    if (Math.abs(dx) > 48 && Math.abs(dx) > Math.abs(dy) * 1.4) {
-      idx = dx < 0 ? (idx + 1) % list.length : (idx - 1 + list.length) % list.length; show();
+    if (e.target.closest(".overlay-bar, .viewer-bottom")) { g = null; return; }
+    if (e.touches.length === 2) {
+      g = { pinch: true, d0: tdist(e.touches), s0: scale };
+      if (tapTimer) { clearTimeout(tapTimer); tapTimer = null; }
+    } else if (e.touches.length === 1) {
+      var t = e.touches[0];
+      g = { pinch: false, x0: t.clientX, y0: t.clientY, tx0: tx, ty0: ty, t0: Date.now(), moved: false };
     }
   }, { passive: true });
+  el.addEventListener("touchmove", function (e) {
+    if (!g) return;
+    if (g.pinch && e.touches.length === 2) {
+      e.preventDefault();
+      scale = Math.max(1, Math.min(4, g.s0 * tdist(e.touches) / g.d0));
+      if (scale <= 1.01) { scale = 1; tx = 0; ty = 0; }
+      applyTf(false);
+    } else if (!g.pinch && e.touches.length === 1) {
+      var t = e.touches[0];
+      var dx = t.clientX - g.x0, dy = t.clientY - g.y0;
+      if (Math.abs(dx) > 10 || Math.abs(dy) > 10) g.moved = true;
+      if (scale > 1 && g.moved) {
+        e.preventDefault();
+        tx = clampPan(g.tx0 + dx, true);
+        ty = clampPan(g.ty0 + dy, false);
+        applyTf(false);
+      }
+    }
+  }, { passive: false });
+  el.addEventListener("touchend", function (e) {
+    lastTouchEnd = Date.now();
+    if (!g) return;
+    if (g.pinch) {
+      if (e.touches.length === 0) {
+        if (scale < 1.05 && scale !== 1) { scale = 1; tx = 0; ty = 0; applyTf(true); }
+        g = null;
+      }
+      return;
+    }
+    if (e.touches.length > 0) return;
+    var gg = g; g = null;
+    var t = e.changedTouches && e.changedTouches[0];
+    if (!t) return;
+    var dx = t.clientX - gg.x0, dy = t.clientY - gg.y0;
+    /* While zoomed, a moved touch was a pan and changes nothing —
+       but an unmoved touch is still a tap: it counts toward the
+       double-tap that zooms back out, and toward the chrome
+       toggle. Swipes (photo changes, the dismiss) belong to the
+       unzoomed photo only. */
+    if (scale > 1) {
+      if (gg.moved) return;
+    } else {
+      if (dy > 70 && Math.abs(dy) > Math.abs(dx)) { closeOverlay(); return; }
+      if (Math.abs(dx) > 48 && Math.abs(dx) > Math.abs(dy) * 1.4) { go(dx < 0 ? 1 : -1); return; }
+    }
+    if (!gg.moved && Date.now() - gg.t0 < 350 && !e.target.closest("button")) {
+      var now = Date.now();
+      if (lastTap && now - lastTap.t < 320 && Math.abs(t.clientX - lastTap.x) < 44 && Math.abs(t.clientY - lastTap.y) < 44) {
+        lastTap = null;
+        if (tapTimer) { clearTimeout(tapTimer); tapTimer = null; }
+        zoomAt(t.clientX, t.clientY);
+      } else {
+        lastTap = { t: now, x: t.clientX, y: t.clientY };
+        /* The chrome toggle waits out the double-tap window, so a
+           zoom never flashes the chrome off and on first. */
+        if (tapTimer) clearTimeout(tapTimer);
+        tapTimer = setTimeout(function () { tapTimer = null; setChrome(!chromeOn); }, 270);
+      }
+    }
+  }, { passive: true });
+  /* Desktop: double-click zooms, as the double-tap does. (A synthetic
+     dblclick trailing a touch double-tap is ignored.) */
+  el.addEventListener("dblclick", function (e) {
+    if (Date.now() - lastTouchEnd < 600) return;
+    if (e.target.closest("button, .overlay-bar, .viewer-bottom")) return;
+    zoomAt(e.clientX, e.clientY);
+  });
   show();
 }
 
-function openStory(photos) {
-  var list = photos.filter(function (p) { return p.external_url; });
-  if (!list.length) return;
-  var idx = 0, paused = false;
-  var el = overlayShell("");
-  el.querySelector('[data-ov="fav"]').textContent = "Pause";
-  // Tap zones: left third = previous, right third = next. The centre stays
-  // clear so the photo itself is never a surprise button.
-  var zonePrev = document.createElement("button");
-  zonePrev.type = "button"; zonePrev.className = "story-zone prev"; zonePrev.setAttribute("aria-label", "Previous photo");
-  var zoneNext = document.createElement("button");
-  zoneNext.type = "button"; zoneNext.className = "story-zone next"; zoneNext.setAttribute("aria-label", "Next photo");
-  el.appendChild(zonePrev); el.appendChild(zoneNext);
-  function show() {
-    var p = list[idx];
-    el.querySelector("img.stage").src = imgUrl(p.external_url, isNarrowScreen() ? 900 : 1200);
-    el.querySelector(".caption").textContent = p.caption || "";
-    el.querySelector(".story-progress").textContent = "Story · " + (idx + 1) + " / " + list.length + (paused ? " · Paused" : "");
-  }
-  function advance() { idx = (idx + 1) % list.length; show(); }
-  stopStory();
-  storyTimer = setInterval(function () { if (!paused) advance(); }, 4000);
-  el.querySelector('[data-ov="close"]').onclick = closeOverlay;
-  el.querySelector('[data-ov="prev"]').onclick = function () { idx = (idx - 1 + list.length) % list.length; show(); };
-  el.querySelector('[data-ov="next"]').onclick = function () { advance(); };
-  zonePrev.onclick = function () { idx = (idx - 1 + list.length) % list.length; show(); };
-  zoneNext.onclick = function () { advance(); };
-  el.querySelector('[data-ov="fav"]').onclick = function (e) { paused = !paused; e.target.textContent = paused ? "Play" : "Pause"; show(); };
-  el.querySelector('[data-ov="dl"]').onclick = function () { downloadOne(list[idx].external_url); };
-  show();
+function openLightbox(list, startId, ctx) {
+  var useList = (list || []).filter(function (p) { return p.external_url; });
+  if (!useList.length) return;
+  var idx = Math.max(0, useList.findIndex(function (p) { return p.id === startId; }));
+  openViewer(useList, idx, { story: false, ctx: ctx || null });
+}
+
+function openStory(list, ctx) {
+  var useList = (list || []).filter(function (p) { return p.external_url; });
+  if (!useList.length) return;
+  openViewer(useList, 0, { story: true, ctx: ctx || null });
 }
 
 /* ---------- admin: app shell with sidebar ---------- */

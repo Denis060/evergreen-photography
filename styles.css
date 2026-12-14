@@ -852,3 +852,119 @@ body.admin-mode .app{max-width:none;padding:0}
   .admin-main{padding:26px 5vw 50px}
   .preview-frame{padding:6px 10px 16px}
 }
+
+/* ---------- The mobile redesign (phone frames, class-driven) ----------
+   Everything in this section hangs off .phone-ui / .land-ui /
+   .album-closed, classes the album script sets on the album
+   container (see phoneLayout/syncUiClasses in app.js) — never off
+   viewport media queries alone — so the admin's phone-width Client
+   Preview, a narrow frame in a wide window, receives exactly the
+   phone treatment. Desktop frames without the classes are untouched
+   by every rule here. */
+
+/* The solid way in on a phone: board green (the album's chosen cloth
+   colour, via the vars on the book root), its ink for the words, one
+   arrow. It replaces the quiet text action the desktop keeps. */
+.cb-openbtn{display:inline-flex;align-items:center;justify-content:center;gap:10px;background:var(--board);color:var(--board-ink,#f7f3e8);border:1px solid var(--board);border-radius:12px;min-height:54px;width:min(320px,84vw);padding:14px 28px;font-family:var(--sans);font-size:.95rem;font-weight:600;letter-spacing:.18em;text-transform:uppercase;cursor:pointer;box-shadow:0 14px 30px rgba(28,26,23,.25)}
+.cb-openbtn .cb-arr{font-size:1.05rem;line-height:1;letter-spacing:0}
+
+/* Cover screen: a bigger book, a larger title, the date alone.
+   The stage takes more of the phone's width (the ≤480px rule's
+   full-width stage is superseded by 94%: presence without touching
+   the frame's edges), and the board's title steps up to the size
+   the redesign specifies, with the meta as a readable date line —
+   the 9.5px one-line squeeze survives only on the inside title
+   page, where the full event line still prints. */
+.phone-ui .cb-stage{width:min(560px,94%)}
+.phone-ui .cb-cover h1{font-size:clamp(26px,8.6cqw,32px)}
+.phone-ui .cb-cover-classic h1{font-size:clamp(28px,9.6cqw,36px)}
+.phone-ui .cb-meta{font-size:13px;letter-spacing:.16em}
+
+/* Top bar on phones: the album's name alone, centred. The mode
+   switch, All pages and Share leave the bar (All pages moves into
+   the page row as Pages; the rest live in the bottom bar). While
+   the book is closed the bar leaves the cover screen entirely —
+   the gift moment carries no office furniture. */
+.phone-ui .album-topbar{justify-content:center}
+.phone-ui .album-controls{display:none}
+.phone-ui .album-name{text-align:center}
+.phone-ui.album-closed .album-topbar{display:none}
+
+/* The All-pages control inside the page row (phones only). */
+.pages-btn{display:none}
+.phone-ui .pages-btn{display:inline-flex}
+
+/* Bottom navigation: five stops in thumb reach, paper with a
+   hairline, the active stop in board green under a gold mark.
+   Fixed to the viewport on a real phone; inside the admin preview
+   frame it rides sticky at the frame's foot instead. The album
+   body keeps clear of it with bottom padding. */
+.album-tabbar{display:none}
+.phone-ui .album-tabbar{display:flex;position:fixed;left:0;right:0;bottom:0;z-index:60;background:var(--paper);border-top:1px solid var(--paper-line);padding:6px 4px calc(6px + env(safe-area-inset-bottom));justify-content:space-around}
+.preview-frame .album-tabbar{position:sticky;bottom:0}
+.phone-ui #album-body{padding-bottom:calc(64px + env(safe-area-inset-bottom))}
+.tab-btn{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;background:none;border:none;color:var(--muted);font-family:var(--sans);font-size:11px;letter-spacing:.05em;padding:6px 8px;min-height:48px;min-width:56px;border-radius:8px;position:relative;cursor:pointer}
+.tab-btn svg{width:22px;height:22px}
+.tab-btn.active{color:var(--heading);font-weight:600}
+.tab-btn.active::after{content:"";position:absolute;left:50%;transform:translateX(-50%);bottom:3px;width:18px;height:2px;background:var(--gold)}
+
+/* Favourites: the guest's kept photos in the Grid's framed-print
+   language, with its own head and an empty state that teaches the
+   heart instead of apologising. */
+.favs-head{display:flex;align-items:baseline;justify-content:space-between;gap:14px;border-bottom:1px solid var(--paper-line);padding-bottom:12px;margin-bottom:20px}
+.favs-head h2{font-size:1.9rem;color:var(--heading)}
+.favs-count{color:var(--meta);font-size:.8rem;letter-spacing:.16em;text-transform:uppercase;white-space:nowrap}
+.favs-empty{text-align:center;padding:54px 10px 30px;color:var(--muted)}
+.favs-empty p{font-family:var(--serif);font-size:1.25rem;font-style:italic;line-height:1.55;max-width:430px;margin:0 auto 24px}
+
+/* The viewer, restaged: the photo lives in a full-bleed wrap (the
+   gesture surface — touch-action none, so pinches and pans belong
+   to the viewer, not the page), the top row keeps its solid bar
+   (Close, counter over caption, Story's Pause), and the actions
+   move to a bottom row over a gradient scrim: Favourite, Download,
+   Share. Chrome fades as one when the guest taps the photo. */
+.stage-wrap{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;overflow:hidden;touch-action:none}
+.overlay img.stage{will-change:transform}
+.viewer-head{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;align-items:center;gap:1px;text-align:center}
+.viewer-count{color:var(--gold);font-size:.76rem;letter-spacing:.2em;text-transform:uppercase}
+.overlay-bar .v-close{font-size:1.3rem;line-height:1;padding:8px 13px}
+.viewer-top-actions{display:flex;gap:6px;flex:0 0 auto;align-items:center}
+.viewer-bottom{position:absolute;left:0;right:0;bottom:0;z-index:3;display:flex;justify-content:center;gap:30px;padding:32px 16px calc(12px + env(safe-area-inset-bottom));background:linear-gradient(to top,rgba(8,10,8,.86),rgba(8,10,8,0));transition:opacity .3s ease}
+.v-action{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px;background:none;border:none;color:#e9e5da;font-family:var(--sans);font-size:.66rem;letter-spacing:.14em;text-transform:uppercase;min-width:62px;min-height:48px;padding:6px;cursor:pointer;border-radius:8px}
+.v-action svg{width:22px;height:22px}
+.v-action.faved{color:var(--gold)}
+.v-action.faved svg{fill:currentColor}
+.overlay-bar,.overlay-nav,.story-progress{transition:opacity .3s ease}
+.overlay.chrome-off .overlay-bar,.overlay.chrome-off .viewer-bottom,.overlay.chrome-off .overlay-nav,.overlay.chrome-off .story-progress{opacity:0;pointer-events:none}
+.viewer .story-zone{top:82px;bottom:96px}
+
+/* Landscape phones: the spread fits by height. The book's width is
+   solved from the viewport height left after the slim top row, the
+   page row and the bottom bar (the --sar var on the book root is
+   the spread's aspect), and the closed book's stage is fitted the
+   same way from the page ratio (--cbr), so a turned phone shows
+   the whole book on one screen. Margins tighten to match. */
+.land-ui .album-topbar{margin-bottom:10px}
+.land-ui .book-nav{margin-top:14px;padding-top:8px}
+.land-ui .book.is-spread{width:min(100%,calc((100dvh - 226px) * var(--sar,1.5) + 18px));margin-left:auto;margin-right:auto}
+.land-ui .cb-stage{width:min(526px,88%,calc((100dvh - 160px) * var(--cbr,.75)))}
+/* A landscape-phone spread page is ~112x149px: the title page and
+   endpaper take a compact setting there, or their column outgrows
+   the page and the cover photo's flex frame collapses to nothing.
+   The three-ways line, the credit, the kicker and the meta line
+   step aside in this one layout (the bottom bar carries the
+   modes; the facing endpaper carries the title and date; the
+   full treatment lives on the closed cover and at larger sizes).
+   Photo pages, the
+   write-up (its body scrolls) and every other size are untouched. */
+.land-ui .book.is-spread .book-page{padding:14px 12px 22px}
+.land-ui .book.is-spread .cover-kicker{display:none}
+.land-ui .book.is-spread .cover h1{font-size:1rem;margin-top:2px;line-height:1.12}
+.land-ui .book.is-spread .cover-meta{display:none}
+.land-ui .book.is-spread .cover .gold-rule{display:none}
+.land-ui .book.is-spread .cover-ways{display:none}
+.land-ui .book.is-spread .cover-foot{display:none}
+.land-ui .book.is-spread .endpaper-kicker{font-size:.55rem;letter-spacing:.24em}
+.land-ui .book.is-spread .endpaper-rule{width:30px;margin:8px auto}
+.land-ui .book.is-spread .endpaper-title{font-size:1.05rem}
+.land-ui .book.is-spread .endpaper-date{font-size:.55rem;margin-top:6px}
