@@ -151,7 +151,7 @@ body.immersive .admin-side{top:0;height:100vh;height:100dvh}
 .book-page.left .page-num{left:24px}
 .book-page.right .page-num,.book-page.single .page-num{right:24px}
 /* The turning leaf: a 3D layer over the book, spine at its left edge */
-.flip-leaf{position:absolute;top:0;bottom:0;z-index:6;transform-style:preserve-3d;transition:transform .55s ease;pointer-events:none;will-change:transform}
+.flip-leaf{position:absolute;top:0;bottom:0;z-index:6;transform-style:preserve-3d;transition:transform .5s ease;pointer-events:none;will-change:transform;contain:layout}
 .flip-leaf.half{left:50%;width:50%;transform-origin:left center}
 .flip-leaf.full{left:0;width:100%;transform-origin:left center}
 .flip-face{position:absolute;inset:0;backface-visibility:hidden;-webkit-backface-visibility:hidden;overflow:hidden;background:var(--paper)}
@@ -222,6 +222,40 @@ body.immersive .admin-side{top:0;height:100vh;height:100dvh}
 .book .book-page .cover-ways{margin-top:8px;font-size:10px;letter-spacing:.13em}
 .book .book-page .cover-ways button{font-size:10px;letter-spacing:.13em;min-height:30px}
 .book .book-page .cover-foot{margin-top:10px}
+/* Cover treatments chosen in the Book Designer. Full-bleed: the photo
+   fills the cover page (the page carries .bleed, so no padding) and
+   the title block rests on a soft scrim at the foot. Classic: a
+   smaller print, a larger title. */
+.book .book-page .cover-bleed{position:absolute;inset:0;padding:0;max-width:none;margin:0}
+.cover-bleed-img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.cover-bleed-shade{position:absolute;inset:0;background:linear-gradient(to top,rgba(14,22,16,.85) 0%,rgba(14,22,16,.58) 36%,rgba(14,22,16,.18) 64%,rgba(14,22,16,.10) 100%)}
+.cover-bleed-text{position:absolute;left:0;right:0;bottom:0;padding:24px 22px 28px;text-align:center;color:var(--paper);text-shadow:0 1px 14px rgba(14,22,16,.5)}
+.cover-bleed-text h1{color:var(--paper);margin-top:8px}
+.cover-bleed-text .cover-kicker{color:var(--gold)}
+.cover-bleed-text .cover-meta{color:rgba(250,248,244,.88);margin-top:8px}
+.cover-bleed-text .text-action{color:var(--paper);border-bottom-color:var(--gold)}
+.cover-bleed-text .cover-ways{color:rgba(250,248,244,.82);margin-top:12px}
+.cover-bleed-text .cover-ways button{color:var(--gold)}
+.cover-bleed-text .cover-foot{color:rgba(250,248,244,.68);margin-top:10px}
+.book .book-page .cover-classic .cover-frame{flex:0 0 auto;height:52%;width:100%;max-width:62%;margin-left:auto;margin-right:auto}
+.book .book-page .cover-classic .cover-frame img{height:100%}
+.book .book-page .cover-classic h1{font-size:2.15rem;margin-top:18px}
+/* All-pages overview: one quiet thumbnail per page, tap to jump. */
+.overview{max-width:940px;margin:0 auto}
+.overview-head{display:flex;align-items:center;justify-content:space-between;gap:14px;margin-bottom:20px}
+.overview-head h2{font-size:1.85rem;color:var(--heading)}
+.overview-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:16px}
+.ov-thumb{background:var(--frame);border:1px solid var(--paper-line);box-shadow:var(--frame-shadow);padding:8px;cursor:pointer;display:flex;flex-direction:column;gap:8px;border-radius:2px;font:inherit}
+.ov-thumb:hover{border-color:var(--gold)}
+.ov-thumb img{width:100%;height:100%;object-fit:cover;display:block}
+.ov-photos{display:grid;gap:4px;aspect-ratio:4/3;overflow:hidden}
+.ov-photos.n1{grid-template-columns:1fr}
+.ov-photos.n2{grid-template-columns:1fr 1fr}
+.ov-photos.n3,.ov-photos.n4{grid-template-columns:1fr 1fr}
+.ov-text{aspect-ratio:4/3;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;background:var(--paper);padding:10px}
+.ov-label{font-size:.66rem;letter-spacing:.22em;text-transform:uppercase;color:var(--gold-deep);text-align:center}
+.ov-title{font-family:var(--serif);font-size:1.02rem;color:var(--heading);text-align:center;line-height:1.3}
+.ov-num{font-size:.7rem;letter-spacing:.16em;text-transform:uppercase;color:var(--meta)}
 .page-inner{max-width:920px;margin:0 auto}
 .writeup-page{text-align:center;padding:56px 6vw}
 .writeup-page .kicker{letter-spacing:.3em;text-transform:uppercase;font-size:.75rem;color:var(--gold-deep)}
@@ -243,7 +277,7 @@ body.immersive .admin-side{top:0;height:100vh;height:100dvh}
 .layout-collage figure.photo{height:100%}
 .layout-collage .print-frame{flex:1}
 
-/* Designed book pages: the six layout templates from a saved book design.
+/* Designed book pages: the layout templates from a saved book design.
    Slots have fixed shapes per template; photos cover-crop into the white
    print frames, exactly as everywhere else in the album. */
 .bl{display:grid;gap:12px;align-items:stretch}
@@ -263,6 +297,27 @@ body.immersive .admin-side{top:0;height:100vh;height:100dvh}
 .bl-trio .slot-0{grid-row:1/3}
 .bl-trio .slot-0 .print-frame img{height:calc(var(--trio-h) - 58px);object-fit:cover}
 .bl-trio .slot-1 .print-frame img,.bl-trio .slot-2 .print-frame img{height:calc((var(--trio-h) - 12px)/2 - 58px);object-fit:cover}
+/* Full bleed: the photo is the page — no mount, no caption, edges
+   reached by dropping the page padding (.book-page.bleed). The page
+   number prints over the photo, in paper white with a soft shadow. */
+.book .book-page.bleed{padding:0}
+.book .book-page.bleed .page-num{color:var(--paper);text-shadow:0 1px 10px rgba(20,26,18,.55)}
+.book .book-page .bleed-inner{padding:0}
+.book .book-page .bleed-fig{flex:1 1 auto;min-height:0;height:100%}
+.book .book-page .bleed-fig img{width:100%;height:100%;object-fit:cover;cursor:pointer}
+/* Text + Photo: the write-up voice, one page at a time — words beside
+   the picture, wrapping under it when the page is narrow. */
+.bl-text-photo{display:flex;flex-wrap:wrap;gap:20px;align-items:stretch}
+.bl-text-photo .btp-text{flex:1 1 180px;min-width:0;overflow:auto;font-family:var(--serif);font-size:1.22rem;line-height:1.68;color:var(--ink);align-self:center}
+.bl-text-photo .btp-text p{margin:0 0 14px}
+.bl-text-photo .btp-text p:last-child{margin-bottom:0}
+.bl-text-photo figure.photo{flex:1.6 1 250px;min-width:0}
+.book .book-page .bl-text-photo{flex:1 1 auto;min-height:0}
+/* Face-safe default for the automatic book (no saved design): crops
+   in the auto layouts anchor toward the top third of the photo,
+   where faces live, instead of dead centre. Designed pages keep the
+   admin's exact adjust; the Grid and lightbox are untouched. */
+.book .layout-hero .print-frame img,.book .layout-pair .print-frame img,.book .layout-collage .print-frame img{object-position:50% 30%}
 .layout-collage .tile:first-child{grid-column:span 2}
 .layout-collage img{height:38vh;object-fit:cover}
 .layout-collage .tile:first-child img{height:46vh}
@@ -504,6 +559,11 @@ body.admin-mode .app{max-width:none;padding:0}
 .dg{display:inline-flex;gap:2px;width:42px;height:30px}
 .dg i{display:block;background:var(--gold-deep);opacity:.45;border-radius:1px}
 .bd-diagram.active .dg i{opacity:.9}
+.dg-full-bleed i.w{flex:1}
+.dg-text-photo{display:inline-flex;gap:3px;width:42px;height:30px}
+.dg-text-photo .dg-lines{display:flex;flex-direction:column;gap:3px;flex:1;justify-content:center}
+.dg-text-photo .dg-lines i{height:3px}
+.dg-text-photo i.p{flex:1.4}
 .dg-full-landscape i.w{flex:1}
 .dg-full-portrait{justify-content:center}
 .dg-full-portrait i.t{width:56%}
@@ -521,6 +581,13 @@ body.admin-mode .app{max-width:none;padding:0}
 .bd-preview .print-frame{padding:6px;overflow:hidden}
 .bd-preview .print-frame img{max-height:270px}
 .bd-preview.bl-full-portrait{max-width:210px}
+.bd-preview.bl-full-bleed .print-frame{padding:0;box-shadow:none}
+.bd-preview.bl-full-bleed .print-frame img{width:100%;aspect-ratio:3/2;object-fit:cover;max-height:none}
+.bd-preview.bl-text-photo{display:flex}
+.bd-preview.bl-text-photo .bd-slot{flex:1.6 1 250px;min-width:0}
+.bd-text-row{margin-top:14px}
+.bd-text{width:100%;padding:11px 13px;border:1px solid var(--paper-line);background:var(--paper);color:var(--text);border-radius:2px;font-family:var(--serif);font-size:1.05rem;line-height:1.55;resize:vertical}
+.bd-text:focus{outline:none;border-color:var(--gold)}
 .bd-preview.bl-pair-landscape{max-width:540px}
 .bd-preview.bl-pair-landscape .print-frame img{max-height:180px}
 .bd-preview.bl-trio{--trio-h:270px}

@@ -328,20 +328,22 @@ function renderGate(album, flagKey) {
   });
 }
 
-/* ----- book layouts: the six page templates -----
+/* ----- book layouts: the page templates -----
    A saved design lives on albums.book_layout as
    [{layout:"pair-portrait", photos:["<photo-id>", ...]}, ...] and covers
    photo pages only; cover, write-up and thank-you stay system pages.
    Slots have fixed shapes per template; photos cover-crop into them. */
 var BOOK_LAYOUTS = {
+  "full-bleed": { name: "Full bleed", slots: 1 },
   "full-landscape": { name: "Full landscape", slots: 1 },
   "full-portrait": { name: "Full portrait", slots: 1 },
   "pair-portrait": { name: "Pair · Portrait", slots: 2 },
   "pair-landscape": { name: "Pair · Landscape", slots: 2 },
   "hero-mix": { name: "Hero + Two", slots: 3 },
-  "trio": { name: "Trio", slots: 3 }
+  "trio": { name: "Trio", slots: 3 },
+  "text-photo": { name: "Text + Photo", slots: 1 }
 };
-var BOOK_LAYOUT_ORDER = ["full-landscape", "full-portrait", "pair-portrait", "pair-landscape", "hero-mix", "trio"];
+var BOOK_LAYOUT_ORDER = ["full-bleed", "full-landscape", "full-portrait", "pair-portrait", "pair-landscape", "hero-mix", "trio", "text-photo"];
 /* ----- book sizes -----
    The admin picks the book's page shape (albums.book_size); the client
    book then presents every page in that one fixed shape, the way Canva
@@ -355,6 +357,32 @@ var BOOK_SIZES = {
 };
 var BOOK_SIZE_ORDER = ["square", "portrait-45", "portrait-34", "landscape-54", "landscape-32"];
 function bookSizeOf(album) { return (album && BOOK_SIZES[album.book_size]) ? album.book_size : "portrait-45"; }
+/* ----- cover styles -----
+   The cover page has three named treatments: Framed (the original
+   Editorial Light title page), Full-bleed (the photo fills the cover
+   page, title overlaid on a scrim) and Classic (a smaller print, a
+   larger title block). The choice is stored in the book_layout
+   envelope (see layoutPagesOf), so it travels with the design and
+   needs no column of its own. */
+var COVER_STYLES = {
+  "framed": { name: "Framed" },
+  "bleed": { name: "Full-bleed" },
+  "classic": { name: "Classic" }
+};
+var COVER_STYLE_ORDER = ["framed", "bleed", "classic"];
+/* book_layout is either the plain array of page entries (the original
+   shape) or an envelope {pages: [...], cover: "bleed"} used when a
+   cover style is saved with the design. Every reader unwraps through
+   here, so old albums keep working untouched. */
+function layoutPagesOf(raw) {
+  if (raw && typeof raw === "object" && !Array.isArray(raw)) return raw.pages;
+  return raw;
+}
+function bookCoverStyle(album) {
+  var raw = album && album.book_layout;
+  if (raw && typeof raw === "object" && !Array.isArray(raw) && COVER_STYLES[raw.cover]) return raw.cover;
+  return "framed";
+}
 function bookPageRatio(album) { return BOOK_SIZES[bookSizeOf(album)].ratio; }
 function fmtRatio(n) { return String(Math.round(n * 1000) / 1000); }
 /* Per-photo crop adjustment inside a designed page: x/y are percent
@@ -392,12 +420,14 @@ function cleanAdjustMap(raw, idsOnPage) {
 }
 /* Shape of each slot, for the designer's crop warnings. "any" never warns. */
 var BOOK_SLOT_SHAPES = {
+  "full-bleed": ["any"],
   "full-landscape": ["wide"],
   "full-portrait": ["tall"],
   "pair-portrait": ["tall", "tall"],
   "pair-landscape": ["wide", "wide"],
   "hero-mix": ["wide", "any", "any"],
-  "trio": ["tall", "wide", "wide"]
+  "trio": ["tall", "wide", "wide"],
+  "text-photo": ["any"]
 };
 function photoOrientation(p) {
   return (p && p.width && p.height && p.height > p.width) ? "portrait" : "landscape";
@@ -415,7 +445,7 @@ function slotMismatch(layout, slotIdx, photo) {
    no photos left is skipped entirely. A chapter divider opens a layout
    page when its first photo's chapter differs from the previous page's. */
 function resolveLayoutPages(album, chapters, photos) {
-  var raw = album.book_layout;
+  var raw = layoutPagesOf(album.book_layout);
   if (!Array.isArray(raw) || !raw.length) return null;
   var byId = {};
   photos.forEach(function (p) { byId[p.id] = p; });
@@ -428,14 +458,26 @@ function resolveLayoutPages(album, chapters, photos) {
     var resolved = entry.photos.map(function (id) { return byId[id]; }).filter(Boolean);
     if (!resolved.length) return;
     var ch = chapterOf(resolved[0]);
-    out.push({ type: "layout", layout: entry.layout, photos: resolved, chapter: ch, chapterFirst: ch !== prevChapter, adjust: cleanAdjustMap(entry.adjust, resolved.map(function (p) { return p.id; })) });
+    var pg = { type: "layout", layout: entry.layout, photos: resolved, chapter: ch, chapterFirst: ch !== prevChapter, adjust: cleanAdjustMap(entry.adjust, resolved.map(function (p) { return p.id; })) };
+    var txt = cleanPageText(entry.text);
+    if (txt) pg.text = txt;
+    out.push(pg);
     prevChapter = ch;
   });
   return out;
 }
 
+/* The words on a Text + Photo page: plain text, trimmed, capped.
+   Shared by the client resolver, the designer sanitizer and Save. */
+function cleanPageText(raw) {
+  if (typeof raw !== "string") return "";
+  return raw.replace(/\s+\n/g, "\n").trim().slice(0, 600);
+}
+
 /* Auto-design: group visible photos (in sort order) into layout pages.
    Rules, applied per chapter run so a page never mixes chapters:
+   - the widest landscape of a run of 5+ photos becomes a full-bleed
+     page of its own (at most one per run, never two in a row)
    - two consecutive portraits -> pair-portrait; a lone portrait -> full-portrait
    - the first landscape of a chapter, when at least two more photos follow
      in the run -> hero-mix (the chapter's feature page)
@@ -461,7 +503,28 @@ function autoDesignBook(photos, chapters) {
 function designRun(run, pages) {
   var i = 0, firstLandscape = true;
   function ids(list) { return list.map(function (p) { return p.id; }); }
+  /* One full-bleed page per chapter run, used sparingly: the widest
+     landscape (aspect at least 1.4) in a run of five or more photos
+     gets a page entirely to itself, edge to edge. Never two in a row —
+     the check against the last pushed page also covers the seam
+     between two chapter runs. */
+  var bleedId = null;
+  if (run.length >= 5) {
+    var bestAr = 0;
+    run.forEach(function (p) {
+      if (photoOrientation(p) !== "landscape") return;
+      var ar = (p.width && p.height) ? p.width / p.height : 1.5;
+      if (ar > bestAr) { bestAr = ar; bleedId = p.id; }
+    });
+    if (bestAr < 1.4) bleedId = null;
+  }
   while (i < run.length) {
+    if (bleedId && run[i].id === bleedId && !(pages.length && pages[pages.length - 1].layout === "full-bleed")) {
+      pages.push({ layout: "full-bleed", photos: [run[i].id] });
+      firstLandscape = false;
+      i += 1;
+      continue;
+    }
     var rem = run.length - i;
     if (rem === 3) {
       var os = [photoOrientation(run[i]), photoOrientation(run[i + 1]), photoOrientation(run[i + 2])];
@@ -513,6 +576,7 @@ function buildAlbumView(album, chapters, photos, project, container, opts) {
   container = container || app;
   opts = opts || {};
   var isPreview = !!opts.preview;
+  var coverStyle = bookCoverStyle(album);
   function q(sel) { return container.querySelector(sel); }
   function qa(sel) { return container.querySelectorAll(sel); }
   function scrollTop() { if (!isPreview) window.scrollTo(0, 0); }
@@ -552,7 +616,7 @@ function buildAlbumView(album, chapters, photos, project, container, opts) {
   }
   pages.push({ type: "thanks" });
 
-  var state = { page: 0, mode: "book", faved: {} };
+  var state = { page: 0, mode: "book", faved: {}, overview: false };
 
   /* opts.noDl renders the figure view-only (Book mode: favourites stay,
      downloads go). opts.adjust applies the admin's saved crop transform. */
@@ -568,14 +632,25 @@ function buildAlbumView(album, chapters, photos, project, container, opts) {
       '</span></figcaption></figure>';
   }
 
-  // Srcs a page will request, at the exact widths renderPage uses, so the
-  // next page can be warmed in the browser cache while this one is read.
+  /* The image width a layout page renders at: a full-bleed photo fills
+     the whole page so it earns the largest size; a framed full-page
+     landscape the next; everything else shares the standard width.
+     pageSrcs and pageHtml both go through here so the decode gate
+     warms exactly the bytes the page will paint. */
+  function layoutImgWidth(pg) {
+    if (pg.layout === "full-bleed") return isNarrowScreen() ? 1200 : 1600;
+    if (pg.layout === "full-landscape") return isNarrowScreen() ? 900 : 1200;
+    return 900;
+  }
+  // Srcs a page will request, at the exact widths renderPage uses, so
+  // neighbouring pages can be fetched and decoded at those same widths
+  // while this one is read (see the decode-before-turn machinery below).
   function pageSrcs(pg) {
     if (!pg) return [];
     if (pg.type === "cover") return cover && cover.external_url ? [imgUrl(cover.external_url, isNarrowScreen() ? 900 : 1600)] : [];
     if (pg.type === "writeup") return cover && cover.external_url ? [imgUrl(cover.external_url, 900)] : [];
     if (pg.type === "thanks") return [];
-    var w = (pg.type === "hero" || (pg.type === "layout" && pg.layout === "full-landscape")) ? (isNarrowScreen() ? 900 : 1200) : 900;
+    var w = pg.type === "hero" ? (isNarrowScreen() ? 900 : 1200) : (pg.type === "layout" ? layoutImgWidth(pg) : 900);
     return pg.photos.map(function (p) { return imgUrl(p.external_url || "", w); }).filter(Boolean);
   }
   /* ----- the photo book -----
@@ -628,15 +703,74 @@ function buildAlbumView(album, chapters, photos, project, container, opts) {
     return "Page " + (state.page + 1) + " of " + pages.length;
   }
 
-  function prefetchNextPage() {
-    if (state.mode !== "book") return;
-    var t = nextTarget();
-    if (t == null) return;
-    var idxs = spreadActive() ? (function () { var sp = spreadOf(spreadStartFor(t)); return [sp.left, sp.right]; })() : [t];
-    idxs.forEach(function (i) {
-      if (i == null) return;
-      pageSrcs(pages[i]).forEach(function (src) { var im = new Image(); im.src = src; });
+  /* ----- decode-before-turn -----
+     The blink this replaces: a turn used to swap in images that were
+     still loading or undecided, so the incoming page flashed blank or
+     popped in late. Now a turn is gated on decode: every image the
+     destination view needs is fetched AND fully decoded (img.decode())
+     before the leaf is allowed to move, and the current page stays
+     painted the whole time. A window of pages around the reader —
+     previous view, current view, and the next two views — is kept
+     decoded, so in practice the gate opens instantly and the turn is
+     pure compositor work (transform only, see .flip-leaf). */
+  var decodedSrcs = {};
+  var decodePromises = {};
+  function decodeSrc(src) {
+    if (!src) return Promise.resolve();
+    if (decodedSrcs[src]) return Promise.resolve();
+    if (decodePromises[src]) return decodePromises[src];
+    var p = new Promise(function (resolve) {
+      var im = new Image();
+      var settled = false;
+      function finish() {
+        if (settled) return;
+        settled = true;
+        decodedSrcs[src] = 1;
+        resolve();
+      }
+      /* One bad or hung image must never wedge the book: after 3s the
+         turn proceeds anyway (the fade-in on load covers the rest). */
+      setTimeout(finish, 3000);
+      im.src = src;
+      if (im.decode) {
+        im.decode().then(finish, function () {
+          if (im.complete) finish();
+          else { im.onload = finish; im.onerror = finish; }
+        });
+      } else {
+        im.onload = finish;
+        im.onerror = finish;
+      }
     });
+    decodePromises[src] = p;
+    return p;
+  }
+  function decodePage(i) {
+    if (i == null || !pages[i]) return Promise.resolve();
+    return Promise.all(pageSrcs(pages[i]).map(decodeSrc));
+  }
+  /* The page indexes visible when the book is anchored at page a. */
+  function viewIndices(a) {
+    if (!spreadActive()) return [a];
+    var sp = spreadOf(spreadStartFor(a));
+    var out = [];
+    if (sp.left != null) out.push(sp.left);
+    if (sp.right != null) out.push(sp.right);
+    return out;
+  }
+  function decodeView(anchor) {
+    return Promise.all(viewIndices(anchor).map(decodePage));
+  }
+  /* Keep the pages around the reader decoded: two pages back and five
+     ahead of the current view's start covers the previous view, the
+     current view, and the next two views in both single and spread
+     presentation. Runs after every render; the cache makes repeats
+     free. */
+  function warmAround() {
+    if (state.mode !== "book") return;
+    var start = spreadActive() ? spreadStartFor(state.page) : state.page;
+    var lo = Math.max(0, start - 2), hi = Math.min(pages.length - 1, start + 5);
+    for (var i = lo; i <= hi; i++) decodePage(i);
   }
 
   function pageHtml(i) {
@@ -648,17 +782,33 @@ function buildAlbumView(album, chapters, photos, project, container, opts) {
       if (project.event_type) metaParts.push(esc(project.event_type));
       if (project.event_date) metaParts.push(esc(fmtDate(project.event_date)));
       if (project.location) metaParts.push(esc(project.location));
-      html = '<div class="cover"><div class="cover-kicker">Evergreen Photography</div>' +
-        (cover ? '<div class="print-frame cover-frame"><img class="cover-img" src="' + esc(coverSrc) + '" alt="" fetchpriority="high" decoding="async"></div>' : '') +
-        '<h1>' + esc(album.title) + '</h1>' +
-        (metaParts.length ? '<div class="cover-meta">' + metaParts.join(' &nbsp;·&nbsp; ') + '</div>' : '') +
-        '<div class="gold-rule"></div>' +
-        '<button class="text-action" id="open-album-btn" type="button">Open Album</button>' +
-        '<div class="cover-ways">Three ways to enjoy this album — ' +
+      var waysHtml = '<div class="cover-ways">Three ways to enjoy this album — ' +
         '<button type="button" data-way="book">Book</button> · ' +
         '<button type="button" data-way="grid">Grid</button> · ' +
-        '<button type="button" data-way="story">Story</button></div>' +
-        '<div class="cover-foot">Photography by Mr. William</div></div>';
+        '<button type="button" data-way="story">Story</button></div>';
+      if (coverStyle === "bleed" && cover) {
+        /* Full-bleed cover: the photo fills the cover page (the page
+           itself carries the .bleed class, so no padding), and the
+           title block sits over a soft scrim at the foot. */
+        html = '<div class="cover cover-bleed"><img class="cover-bleed-img" src="' + esc(coverSrc) + '" alt="" fetchpriority="high" decoding="async">' +
+          '<div class="cover-bleed-shade"></div>' +
+          '<div class="cover-bleed-text"><div class="cover-kicker">Evergreen Photography</div>' +
+          '<h1>' + esc(album.title) + '</h1>' +
+          (metaParts.length ? '<div class="cover-meta">' + metaParts.join(' &nbsp;·&nbsp; ') + '</div>' : '') +
+          '<div class="gold-rule"></div>' +
+          '<button class="text-action" id="open-album-btn" type="button">Open Album</button>' +
+          waysHtml +
+          '<div class="cover-foot">Photography by Mr. William</div></div></div>';
+      } else {
+        html = '<div class="cover' + (coverStyle === "classic" ? " cover-classic" : "") + '"><div class="cover-kicker">Evergreen Photography</div>' +
+          (cover ? '<div class="print-frame cover-frame"><img class="cover-img" src="' + esc(coverSrc) + '" alt="" fetchpriority="high" decoding="async"></div>' : '') +
+          '<h1>' + esc(album.title) + '</h1>' +
+          (metaParts.length ? '<div class="cover-meta">' + metaParts.join(' &nbsp;·&nbsp; ') + '</div>' : '') +
+          '<div class="gold-rule"></div>' +
+          '<button class="text-action" id="open-album-btn" type="button">Open Album</button>' +
+          waysHtml +
+          '<div class="cover-foot">Photography by Mr. William</div></div>';
+      }
     } else if (pg.type === "writeup") {
       html = '<div class="page-inner writeup-page"><div class="kicker">The Story</div><h2>' + esc(album.title) + '</h2><div class="writeup-body">' +
         album.write_up.split(/\n+/).filter(Boolean).map(function (para) { return '<p>' + esc(para) + '</p>'; }).join("") + '</div>' +
@@ -673,10 +823,27 @@ function buildAlbumView(album, chapters, photos, project, container, opts) {
         '<div class="field"><label for="note-text">Your note</label><textarea id="note-text" rows="3" required></textarea></div>' +
         '<button class="text-action" type="submit">Send note</button><div id="note-result"></div></form></div>';
     } else if (pg.type === "layout") {
-      var lhead = pg.chapterFirst ? '<div class="chapter-head"><div class="rule"></div><h2>' + esc(pg.chapter) + '</h2><p>Chapter</p></div>' : "";
-      var lw = pg.layout === "full-landscape" ? (isNarrowScreen() ? 900 : 1200) : 900;
-      html = '<div class="page-inner">' + lhead + '<div class="bl bl-' + pg.layout + '">' +
-        pg.photos.map(function (p, i) { return photoFigure(p, "slot slot-" + i, lw, { noDl: true, adjust: pg.adjust ? pg.adjust[p.id] : null }); }).join("") + '</div></div>';
+      var lw = layoutImgWidth(pg);
+      if (pg.layout === "full-bleed") {
+        /* Edge to edge: no print frame, no caption, no chapter head —
+           the photo IS the page. No lightbox either: a tap anywhere
+           turns the page, like paper. Favourites and downloads for
+           this photo live in the Grid, as with every book page. */
+        var bp = pg.photos[0];
+        html = '<div class="page-inner bleed-inner"><figure class="photo bleed-fig"><img src="' + esc(imgUrl(bp.external_url || "", lw)) + '" alt="' + esc(bp.caption || "") + '" decoding="async"></figure></div>';
+      } else if (pg.layout === "text-photo") {
+        var thead = pg.chapterFirst ? '<div class="chapter-head"><div class="rule"></div><h2>' + esc(pg.chapter) + '</h2><p>Chapter</p></div>' : "";
+        var tp = pg.photos[0];
+        var ttxt = pg.text ? pg.text.split(/\n+/).filter(Boolean).map(function (para) { return "<p>" + esc(para) + "</p>"; }).join("") : "";
+        html = '<div class="page-inner">' + thead + '<div class="bl bl-text-photo">' +
+          (ttxt ? '<div class="btp-text">' + ttxt + "</div>" : "") +
+          photoFigure(tp, "slot slot-0", lw, { noDl: true, adjust: pg.adjust ? pg.adjust[tp.id] : null }) +
+          "</div></div>";
+      } else {
+        var lhead = pg.chapterFirst ? '<div class="chapter-head"><div class="rule"></div><h2>' + esc(pg.chapter) + '</h2><p>Chapter</p></div>' : "";
+        html = '<div class="page-inner">' + lhead + '<div class="bl bl-' + pg.layout + '">' +
+          pg.photos.map(function (p, i) { return photoFigure(p, "slot slot-" + i, lw, { noDl: true, adjust: pg.adjust ? pg.adjust[p.id] : null }); }).join("") + '</div></div>';
+      }
     } else {
       var head = pg.chapterFirst ? '<div class="chapter-head"><div class="rule"></div><h2>' + esc(pg.chapter) + '</h2><p>Chapter</p></div>' : "";
       var cls = pg.type === "hero" ? "layout-hero" : (pg.type === "pair" ? "layout-pair" : "layout-collage");
@@ -689,7 +856,12 @@ function buildAlbumView(album, chapters, photos, project, container, opts) {
 
   function pageSlot(i, side) {
     if (i == null) return '<div class="book-page ' + side + ' blank" aria-hidden="true"></div>';
-    return '<div class="book-page ' + side + '">' + pageHtml(i) + '<span class="page-num">' + (i + 1) + "</span></div>";
+    /* A full-bleed page drops the page padding so its photo truly
+       reaches the edges (the .bleed CSS does the rest). A full-bleed
+       cover treatment does the same for the title page. */
+    var pg = pages[i];
+    var bleedCls = pg && ((pg.type === "layout" && pg.layout === "full-bleed") || (pg.type === "cover" && coverStyle === "bleed")) ? " bleed" : "";
+    return '<div class="book-page ' + side + bleedCls + '">' + pageHtml(i) + '<span class="page-num">' + (i + 1) + "</span></div>";
   }
 
   /* One-time hint: the first visit to Book mode explains how to turn a
@@ -727,12 +899,13 @@ function buildAlbumView(album, chapters, photos, project, container, opts) {
   }
 
   function renderPage() {
+    state.overview = false;
     lastSpreadState = spreadActive();
     q("#album-body").innerHTML = bookHtml();
     q("#page-count").textContent = countText();
     wirePhotoActions();
     wirePageExtras();
-    prefetchNextPage();
+    warmAround();
   }
 
   function wirePageExtras() {
@@ -806,20 +979,60 @@ function buildAlbumView(album, chapters, photos, project, container, opts) {
       done = true;
       flipping = false;
       renderPage();
+      drainPendingTurn();
     }
     leaf.addEventListener("transitionend", function (e) { if (e.propertyName === "transform") finish(); });
-    setTimeout(finish, 720);
+    setTimeout(finish, 700);
     return true;
   }
 
+  /* Turn requests are gated on decode (see decodeView above) and
+     serialised: while a decode or a leaf animation is in flight, a new
+     request replaces the pending one instead of queueing — rapid taps
+     land on the latest destination with no intermediate flashes, and a
+     request back to the current page cancels the pending turn. */
+  var turnBusy = false;
+  var turnSeq = 0;
+  var pendingTurn = null;
   function turnTo(target, dir) {
-    if (target == null || target === state.page || flipping) return;
+    if (target == null) return;
     dismissHint();
-    var from = state.page;
-    state.page = target;
-    q("#page-count").textContent = countText();
-    scrollTop();
-    if (state.mode !== "book" || !flipTurn(from, target, dir)) renderPage();
+    if (target === state.page) {
+      pendingTurn = null;
+      turnSeq++;
+      return;
+    }
+    if (flipping || turnBusy) {
+      pendingTurn = { target: target, dir: dir };
+      turnSeq++;
+      return;
+    }
+    startTurn(target, dir);
+  }
+  function startTurn(target, dir) {
+    var seq = ++turnSeq;
+    turnBusy = true;
+    decodeView(target).then(function () {
+      if (seq !== turnSeq) { turnBusy = false; drainPendingTurn(); return; }
+      turnBusy = false;
+      if (target === state.page) { drainPendingTurn(); return; }
+      var from = state.page;
+      state.page = target;
+      q("#page-count").textContent = countText();
+      scrollTop();
+      if (state.mode !== "book" || !flipTurn(from, target, dir)) {
+        renderPage();
+        drainPendingTurn();
+      }
+      /* When flipTurn runs, its finish() drains the pending turn. */
+    });
+  }
+  function drainPendingTurn() {
+    if (!pendingTurn) return;
+    var p = pendingTurn;
+    pendingTurn = null;
+    if (p.target != null && p.target !== state.page && !flipping && !turnBusy) startTurn(p.target, p.dir);
+    else if (p.target != null && p.target !== state.page) pendingTurn = p;
   }
 
   function submitNote(e) {
@@ -852,6 +1065,54 @@ function buildAlbumView(album, chapters, photos, project, container, opts) {
     if (dlAll) dlAll.addEventListener("click", function () { downloadAll(photos, isPreview ? null : album.id); });
   }
 
+  /* ----- all-pages overview -----
+     A proof-style table of contents for the book: one quiet thumbnail
+     per page, tap to jump straight there. It renders into the album
+     body like any other view, so it works identically in the client
+     album and the admin preview — and, like the preview itself, it
+     records nothing (page views were never per-page events). */
+  function overviewThumb(i) {
+    var pg = pages[i];
+    var inner;
+    if (pg.type === "cover") {
+      inner = cover && cover.external_url
+        ? '<span class="ov-photos n1"><img src="' + esc(imgUrl(cover.external_url, 400)) + '" alt="" loading="lazy"></span>'
+        : '<span class="ov-text"><span class="ov-label">Cover</span></span>';
+    } else if (pg.type === "writeup") {
+      inner = '<span class="ov-text"><span class="ov-label">The Story</span><span class="ov-title">' + esc(album.title) + "</span></span>";
+    } else if (pg.type === "thanks") {
+      inner = '<span class="ov-text"><span class="ov-label">Thank You</span></span>';
+    } else if (pg.type === "layout" && pg.layout === "text-photo") {
+      inner = '<span class="ov-photos n1">' + pg.photos.map(function (p) { return '<img src="' + esc(imgUrl(p.external_url || "", 400)) + '" alt="" loading="lazy">'; }).join("") + '</span><span class="ov-label">Text + Photo</span>';
+    } else {
+      inner = '<span class="ov-photos n' + Math.min(pg.photos.length, 4) + '">' + pg.photos.map(function (p) { return '<img src="' + esc(imgUrl(p.external_url || "", 400)) + '" alt="" loading="lazy">'; }).join("") + "</span>";
+    }
+    return '<button type="button" class="ov-thumb" data-ov-page="' + i + '">' + inner + '<span class="ov-num">Page ' + (i + 1) + "</span></button>";
+  }
+  function renderOverview() {
+    state.overview = true;
+    q("#album-body").innerHTML = '<div class="overview"><div class="overview-head"><h2>All pages</h2>' +
+      '<button type="button" class="text-action" id="overview-close">Back to the book</button></div>' +
+      '<div class="overview-grid">' + pages.map(function (pg, i) { return overviewThumb(i); }).join("") + "</div></div>";
+    q("#page-count").textContent = pages.length + " pages";
+    scrollTop();
+    var close = q("#overview-close");
+    if (close) close.addEventListener("click", function () { state.overview = false; renderPage(); });
+    Array.prototype.forEach.call(qa("[data-ov-page]"), function (b) {
+      b.addEventListener("click", function () { jumpToPage(+b.getAttribute("data-ov-page")); });
+    });
+  }
+  function jumpToPage(target) {
+    if (target == null || target < 0 || target >= pages.length) return;
+    state.overview = false;
+    if (target === state.page) { renderPage(); return; }
+    if (viewIndices(state.page).indexOf(target) !== -1) { state.page = target; renderPage(); return; }
+    /* Route through the same decode-gated turn as Next/Previous: the
+       flip helper finds no .book-pages under the overview and falls
+       back to a plain render of the destination. */
+    turnTo(target, target > state.page ? "next" : "prev");
+  }
+
   function wirePhotoActions() {
     Array.prototype.forEach.call(qa("[data-lightbox]"), function (img) {
       img.addEventListener("click", function () { openLightbox(photos, img.getAttribute("data-lightbox")); });
@@ -877,9 +1138,12 @@ function buildAlbumView(album, chapters, photos, project, container, opts) {
 
   function setMode(mode) {
     state.mode = mode;
+    state.overview = false;
     Array.prototype.forEach.call(qa(".mode-switch button"), function (b) {
       b.classList.toggle("active", b.getAttribute("data-mode") === mode);
     });
+    var ovBtn = q("#overview-btn");
+    if (ovBtn) ovBtn.style.display = mode === "book" ? "" : "none";
     var nav = q("#book-nav");
     if (mode === "book") { nav.style.display = ""; renderPage(); }
     else if (mode === "grid") { nav.style.display = "none"; renderGrid(); }
@@ -890,18 +1154,20 @@ function buildAlbumView(album, chapters, photos, project, container, opts) {
     '<div class="album-topbar"><span class="album-name">' + esc(album.title) + '</span>' +
     '<div class="album-controls"><div class="mode-switch album-modes"><button type="button" data-mode="book" class="active">Book</button>' +
     '<button type="button" data-mode="grid">Grid</button><button type="button" data-mode="story">Story</button></div>' +
+    '<button class="share-btn" id="overview-btn" type="button">All pages</button>' +
     '<button class="share-btn" id="copy-link-btn" type="button">Share</button></div></div>' +
     '<div id="album-body"></div>' +
     '<div class="book-nav" id="book-nav"><button class="page-btn" id="prev-btn" type="button">Previous</button>' +
     '<span class="page-count" id="page-count"></span><button class="page-btn" id="next-btn" type="button">Next</button></div>';
 
   q("#copy-link-btn").addEventListener("click", function () { shareOrCopy(albumLink(album.album_code), this); });
+  q("#overview-btn").addEventListener("click", function () { if (state.mode === "book") renderOverview(); });
   q("#prev-btn").addEventListener("click", function () { turnTo(prevTarget(), "prev"); });
   q("#next-btn").addEventListener("click", function () { turnTo(nextTarget(), "next"); });
   // Tapping the right half of the book turns forward, the left half back.
   // Interactive elements (photos, buttons, the note form) keep their own job.
   q("#album-body").addEventListener("click", function (e) {
-    if (state.mode !== "book" || flipping) return;
+    if (state.mode !== "book") return;
     if (e.target.closest("button, a, input, textarea, select, label, form, [data-lightbox], figcaption")) return;
     var book = e.target.closest(".book");
     if (!book) return;
@@ -1308,7 +1574,7 @@ function renderProjectView(main) {
    clients until "Save design" writes albums.book_layout. Entering the
    section always restarts from the saved design (or the auto design). */
 var bookWork = null, bookSaved = null, bookDirty = false, bookPicker = null, bookChapters = [], bookAlbumId = null;
-var bookSelected = null, bookCurrentAlbum = null;
+var bookSelected = null, bookCurrentAlbum = null, bookCoverStyleWork = "framed";
 
 function bookVisiblePhotos() { return adminPhotos.filter(function (p) { return !p.is_hidden; }); }
 function bookPhotoById(id) { return adminPhotos.filter(function (p) { return p.id === id; })[0] || null; }
@@ -1318,6 +1584,7 @@ function bookPlacedMap() {
   return map;
 }
 function sanitizeBookLayout(raw, byId) {
+  raw = layoutPagesOf(raw);
   if (!Array.isArray(raw) || !raw.length) return null;
   var seen = {}, out = [];
   raw.forEach(function (entry) {
@@ -1330,6 +1597,8 @@ function sanitizeBookLayout(raw, byId) {
     var page = { layout: entry.layout, photos: ids };
     var adj = cleanAdjustMap(entry.adjust, ids);
     if (adj) page.adjust = adj;
+    var txt = cleanPageText(entry.text);
+    if (txt) page.text = txt;
     out.push(page);
   });
   return out.length ? out : null;
@@ -1357,6 +1626,8 @@ function setAdjust(pg, photoId, x, y, s) {
 }
 function layoutDiagram(layout) {
   switch (layout) {
+    case "full-bleed": return '<span class="dg dg-full-bleed"><i class="w"></i></span>';
+    case "text-photo": return '<span class="dg dg-text-photo"><span class="dg-lines"><i></i><i></i><i></i></span><i class="p"></i></span>';
     case "full-landscape": return '<span class="dg dg-full-landscape"><i class="w"></i></span>';
     case "full-portrait": return '<span class="dg dg-full-portrait"><i class="t"></i></span>';
     case "pair-portrait": return '<span class="dg dg-pair-portrait"><i class="t"></i><i class="t"></i></span>';
@@ -1381,6 +1652,7 @@ function renderBookSection(section, proj, album) {
     var byId = {};
     bookVisiblePhotos().forEach(function (p) { byId[p.id] = p; });
     bookSaved = sanitizeBookLayout(album.book_layout, byId);
+    bookCoverStyleWork = bookCoverStyle(album);
     bookWork = bookSaved ? JSON.parse(JSON.stringify(bookSaved)) : autoDesignBook(bookVisiblePhotos(), bookChapters);
     bookDirty = false;
     bookAlbumId = album.id;
@@ -1406,11 +1678,18 @@ function renderBookDesigner() {
       return '<button type="button" class="bd-size-btn' + (k === curSize ? " active" : "") + '" data-bd-size="' + k + '"><span class="bd-size-box"><i style="' + box + '"></i></span>' + esc(s.name) + '</button>';
     }).join("") + '</div>' +
     '<p class="sub">The size saves on its own and fixes the shape of every page in the client book.</p></div>';
+  var coverPicker =
+    '<div class="bd-size-row"><span class="bd-size-label">Cover style</span><div class="bd-sizes">' +
+    COVER_STYLE_ORDER.map(function (k) {
+      return '<button type="button" class="bd-size-btn' + (k === bookCoverStyleWork ? " active" : "") + '" data-bd-cover="' + k + '">' + COVER_STYLES[k].name + '</button>';
+    }).join("") + '</div>' +
+    '<p class="sub">Framed is the classic title page. Full-bleed lets the cover photo fill the page with the title over it. Classic pairs a smaller print with a larger title. The cover style saves together with the design.</p></div>';
   host.innerHTML =
     '<div class="admin-card bd-head"><h2>Book Designer</h2>' +
     '<p class="sub" id="bd-status">' + esc(bookStatusText()) + '</p>' +
     '<p class="sub">Design the photo pages of this album. The cover, write-up and thank-you pages are added automatically, and Grid and Story always show every photo. Until you save a design, the book designs itself from the photo order.</p>' +
     sizePicker +
+    coverPicker +
     '<div class="bd-actions">' +
       '<button type="button" class="btn ghost small" data-bd-autodesign>Auto-design</button>' +
       '<button type="button" class="btn small" data-bd-save>Save design</button>' +
@@ -1456,12 +1735,17 @@ function bookPageCard(pg, idx) {
     '<div class="bd-page-head"><span class="bd-page-num">Page ' + (idx + 1) + '</span>' +
     '<span class="bd-layout-name">' + BOOK_LAYOUTS[pg.layout].name + '</span>' +
     '<span class="bd-page-actions row-actions">' +
+      '<button type="button" data-bd-shuffle="' + idx + '"' + (pg.photos.length ? "" : " disabled") + '>Shuffle</button>' +
       '<button type="button" data-bd-up="' + idx + '"' + (idx === 0 ? " disabled" : "") + '>Move up</button>' +
       '<button type="button" data-bd-down="' + idx + '"' + (idx === total - 1 ? " disabled" : "") + '>Move down</button>' +
       '<button type="button" data-bd-delpage="' + idx + '">Delete page</button>' +
     '</span></div>' +
     '<div class="bd-diagrams">' + diagrams + '</div>' +
     '<div class="bl bl-' + pg.layout + ' bd-preview">' + slotHtml + '</div>' +
+    (pg.layout === "text-photo"
+      ? '<div class="bd-text-row"><label class="bd-size-label" for="bd-text-' + idx + '">Page text</label>' +
+        '<textarea id="bd-text-' + idx + '" class="bd-text" data-bd-text="' + idx + '" rows="3" maxlength="600" placeholder="Write the words for this page — a memory, a quote, a toast…">' + esc(pg.text || "") + '</textarea></div>'
+      : "") +
     bookAdjustBarHtml(pg, idx) +
     (bookPicker && bookPicker.page === idx ? bookPickerHtml(idx) : "") +
     '</div>';
@@ -1511,6 +1795,31 @@ function bookRemoveSlot(pageIdx, slotIdx) {
   var page = bookWork[pageIdx];
   if (page && slotIdx < page.photos.length) { page.photos.splice(slotIdx, 1); bookDirty = true; }
 }
+/* Shuffle: cycle this page to the next layout that fits its photos.
+   "Fits" means the same slot count and no shape mismatch in any filled
+   slot; if no layout fits strictly, the same-slot-count layouts are
+   used anyway (the card then shows the usual crop warning). The photos
+   never change — bookSetLayout prunes any crop adjustments that no
+   longer belong. */
+function bookShufflePage(pageIdx) {
+  var page = bookWork[pageIdx];
+  if (!page || !page.photos.length) return;
+  var n = page.photos.length;
+  function fits(l, strict) {
+    if (BOOK_LAYOUTS[l].slots !== n) return false;
+    if (!strict) return true;
+    for (var s = 0; s < n; s++) {
+      if (slotMismatch(l, s, bookPhotoById(page.photos[s]))) return false;
+    }
+    return true;
+  }
+  var pool = BOOK_LAYOUT_ORDER.filter(function (l) { return fits(l, true); });
+  if (pool.length < 2) pool = BOOK_LAYOUT_ORDER.filter(function (l) { return fits(l, false); });
+  if (pool.length < 2) return;
+  var next = pool[(pool.indexOf(page.layout) + 1) % pool.length];
+  if (next === page.layout) return;
+  bookSetLayout(pageIdx, next);
+}
 function bookSetLayout(pageIdx, layout) {
   var page = bookWork[pageIdx];
   if (!page || !BOOK_LAYOUTS[layout] || page.layout === layout) return;
@@ -1536,13 +1845,26 @@ function bookSaveDesign(album) {
       var out = { layout: pg.layout, photos: pg.photos.slice() };
       var adj = cleanAdjustMap(pg.adjust, out.photos);
       if (adj) out.adjust = adj;
+      var txt = cleanPageText(pg.text);
+      if (txt) out.text = txt;
       return out;
     });
-  var value = cleaned.length ? cleaned : null;
+  var pagesVal = cleaned.length ? cleaned : null;
+  /* Storage shape: while the cover style is the default Framed, the
+     value stays the plain array it has always been. A non-default
+     cover style wraps the pages in an envelope {pages, cover} — both
+     readers (sanitizeBookLayout, resolveLayoutPages) unwrap it, and
+     an envelope with pages:null still carries the style over an
+     automatic design. */
+  var cs = COVER_STYLES[bookCoverStyleWork] ? bookCoverStyleWork : "framed";
+  var value;
+  if (pagesVal && cs === "framed") value = pagesVal;
+  else if (pagesVal || cs !== "framed") value = { pages: pagesVal, cover: cs };
+  else value = null;
   patch("albums?id=eq." + album.id, { book_layout: value }).then(function () {
     album.book_layout = value;
-    bookSaved = value ? JSON.parse(JSON.stringify(value)) : null;
-    bookWork = value ? JSON.parse(JSON.stringify(value)) : autoDesignBook(bookVisiblePhotos(), bookChapters);
+    bookSaved = pagesVal ? JSON.parse(JSON.stringify(pagesVal)) : null;
+    bookWork = pagesVal ? JSON.parse(JSON.stringify(pagesVal)) : autoDesignBook(bookVisiblePhotos(), bookChapters);
     bookDirty = false;
     bookPicker = null;
     renderBookDesigner();
@@ -1574,6 +1896,7 @@ function bookUseAutomatic(album) {
   patch("albums?id=eq." + album.id, { book_layout: null }).then(function () {
     album.book_layout = null;
     bookSaved = null;
+    bookCoverStyleWork = "framed";
     bookWork = autoDesignBook(bookVisiblePhotos(), bookChapters);
     bookDirty = false;
     bookPicker = null;
@@ -1588,9 +1911,24 @@ function bookUseAutomatic(album) {
 }
 
 function wireBookDesigner(section, proj, album) {
+  /* Typing in a Text + Photo page's textarea updates the working copy
+     in place (no re-render, so the caret never jumps); it reaches
+     clients on Save design, cleaned like everything else. */
+  section.addEventListener("input", function (e) {
+    if (!e.target.closest) return;
+    var t = e.target.closest("[data-bd-text]");
+    if (!t || !bookWork) return;
+    var pg = bookWork[+t.getAttribute("data-bd-text")];
+    if (!pg) return;
+    if (t.value.trim()) pg.text = t.value; else delete pg.text;
+    bookDirty = true;
+    var st = document.getElementById("bd-status");
+    if (st) st.textContent = bookStatusText();
+  });
   section.addEventListener("click", function (e) {
     if (!e.target.closest) return;
     var t;
+    if ((t = e.target.closest("[data-bd-cover]"))) { bookCoverStyleWork = t.getAttribute("data-bd-cover"); bookDirty = true; renderBookDesigner(); return; }
     if ((t = e.target.closest("[data-bd-size]"))) { bookSetSize(album, t.getAttribute("data-bd-size")); return; }
     if ((t = e.target.closest("[data-bd-remove]"))) {
       var rp = +t.getAttribute("data-page");
@@ -1622,6 +1960,7 @@ function wireBookDesigner(section, proj, album) {
       else bookPicker = { page: pg, slot: sl };
       renderBookDesigner(); return;
     }
+    if ((t = e.target.closest("[data-bd-shuffle]"))) { bookShufflePage(+t.getAttribute("data-bd-shuffle")); renderBookDesigner(); return; }
     if ((t = e.target.closest("[data-bd-diagram]"))) { bookSetLayout(+t.getAttribute("data-page"), t.getAttribute("data-layout")); renderBookDesigner(); return; }
     if ((t = e.target.closest("[data-bd-up]"))) { bookMovePage(+t.getAttribute("data-bd-up"), -1); renderBookDesigner(); return; }
     if ((t = e.target.closest("[data-bd-down]"))) { bookMovePage(+t.getAttribute("data-bd-down"), 1); renderBookDesigner(); return; }
