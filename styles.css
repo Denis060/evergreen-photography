@@ -92,6 +92,7 @@ body.immersive .admin-side{top:0;height:100vh;height:100dvh}
 .album-card p{color:var(--meta);font-size:.78rem;letter-spacing:.14em;text-transform:uppercase;margin:6px 0 0}
 
 /* Album shell: one slim bar, quiet text controls, nothing boxy */
+#album-body{position:relative}
 .album-topbar{display:flex;flex-wrap:nowrap;gap:14px;align-items:center;justify-content:space-between;height:48px;padding:0 2px;border-bottom:1px solid var(--paper-line);margin-bottom:22px}
 .album-topbar .album-name{font-family:var(--sans);font-size:.8rem;font-weight:500;letter-spacing:.22em;text-transform:uppercase;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
 .album-controls{display:flex;align-items:center;gap:18px;flex:0 0 auto}
@@ -208,7 +209,34 @@ body.immersive .admin-side{top:0;height:100vh;height:100dvh}
    --tb the page block between the boards. The front board hangs on a
    hinge at the groove line; opening swings it to -180deg while the
    book un-yaws and recentres into the first spread. */
-.cbook{--yaw:26deg;--groove-x:1.6cqw}
+/* The closed stage is a LID over the real open book: absolutely
+   positioned over the whole album body, backed with the page's own
+   ground colour so the book beneath — wider than the closed book
+   in spread mode, taller in some single modes — can never peek
+   out around it. The ground is var(--bg) on the client page (the
+   body's own colour) and var(--frame) inside the admin preview,
+   whose frame card is the ground there. min-height keeps the lid
+   at least the under-book's height; its own content (stage + Open
+   row) usually makes it taller, and the overflow paints over the
+   same ground below the body. Opening removes this layer and
+   nothing else: the book under it was never part of the swing. */
+/* top:-10px cancels the .book class's margin-top for this layer:
+   the lid's content keeps its exact position, but its opaque
+   backdrop starts at the body's very top edge — with top:0 the
+   margin left the under-book's top 10px strip uncovered, a dark
+   band of the hidden spread showing above the closed book. */
+.cbook{--yaw:26deg;--groove-x:1.6cqw;position:absolute;top:-10px;left:0;right:0;min-height:100%;background:var(--bg)}
+.preview-frame .cbook{background:var(--frame)}
+/* The centring-lift wrapper: stage, floor shadow (inside the
+   stage) and Open row ride one transform. The portrait-phone lift
+   (--cb-lifty, computed in app.js) is a translateY here — never a
+   layout property — and returns to zero on the swing's own clock
+   while the lid opens or is laid, so the book rises into its open
+   position as the cover turns. */
+.cb-lift{transition:transform .85s cubic-bezier(.22,.8,.24,1) .07s}
+.cb-lift.cb-lifted{transform:translateY(var(--cb-lifty,0px))}
+.cbook.opening .cb-lift.cb-lifted{transform:translateY(0)}
+.cbook.cb-openpose .cb-lift.cb-lifted{transform:translateY(0);transition:none}
 .cb-stage{position:relative;container-type:inline-size;width:min(526px,88%);margin:8px auto 0;perspective:2000px;perspective-origin:50% 30%;cursor:pointer}
 .cb-book{position:relative;width:100%;transform-style:preserve-3d;transform:rotateY(var(--yaw));transition:transform .85s cubic-bezier(.22,.8,.24,1) .07s;
   --t:clamp(14px,calc((0.23 + 0.0196 * var(--tn)) / 10 * (100cqw / var(--r))),calc(0.15 * (100cqw / var(--r))));
@@ -216,9 +244,17 @@ body.immersive .admin-side{top:0;height:100vh;height:100dvh}
   --boardt:clamp(2px,calc(var(--t) * .16),6px);
   --tb:calc(var(--t) - 2 * var(--boardt))}
 .cbook.opening .cb-book{transform:rotateY(0deg) translateX(calc(50% + var(--cb-endx,0px)))}
-.cbook.cb-single.opening .cb-book{transform:rotateY(0deg)}
+/* Single mode's end pose: the resting stage is narrower than the
+   open book (the cover screen is sized as designed), so the book
+   grows and settles onto the real page by transform — the
+   --cb-ss/--cb-tx/--cb-ty solve rides on the lid's root, measured
+   against the actual book beneath (app.js measureBookTarget /
+   refineClosedAlign). Transform only, on the swing's own clock:
+   the page the cover reveals is the same size as the page that
+   stays, so the lid's removal changes nothing the eye rests on. */
+.cbook.cb-single.opening .cb-book{transform:rotateY(0deg) translate(var(--cb-tx,0px),var(--cb-ty,0px)) scale(var(--cb-ss,1))}
 .cbook.cb-openpose .cb-book{transform:rotateY(0deg) translateX(calc(50% + var(--cb-endx,0px)));transition:none}
-.cbook.cb-single.cb-openpose .cb-book{transform:rotateY(0deg);transition:none}
+.cbook.cb-single.cb-openpose .cb-book{transform:rotateY(0deg) translate(var(--cb-tx,0px),var(--cb-ty,0px)) scale(var(--cb-ss,1));transition:none}
 /* Two-part floor shadow: a tight contact shadow hugging the footprint
    and a softer cast shadow falling away from the top-left key. It
    morphs toward the wider, shallower open footprint as the book opens.
@@ -271,8 +307,8 @@ body.immersive .admin-side{top:0;height:100vh;height:100dvh}
    reported on iPhone that Chromium never reproduced. The promotion
    exists only for the swing's duration (opening / cb-closing), so
    the resting book pays no standing memory cost. */
-.cbook.opening .cb-book,.cbook.opening .cb-hinge,.cbook.opening .cb-shadow,
-.cbook.cb-closing .cb-book,.cbook.cb-closing .cb-hinge,.cbook.cb-closing .cb-shadow{will-change:transform}
+.cbook.opening .cb-book,.cbook.opening .cb-hinge,.cbook.opening .cb-shadow,.cbook.opening .cb-lift,
+.cbook.cb-closing .cb-book,.cbook.cb-closing .cb-hinge,.cbook.cb-closing .cb-shadow,.cbook.cb-closing .cb-lift{will-change:transform}
 /* The board's photo area backs onto the board colour itself, not
    the print-frame hold beige (.print-frame img): if a fresh <img>
    ever does paint a frame late, the gap reads as the book's own
@@ -311,25 +347,14 @@ body.immersive .admin-side{top:0;height:100vh;height:100dvh}
 @media (max-width:640px){
   .cbook{--yaw:19deg}
   .cb-stage{perspective:1600px}
-  /* Tall-phone placement: the resting closed book is lifted toward
-     the middle of the screen instead of hugging the top bar. The
-     lift is a margin on the book itself: half the slack between the
-     viewport height left under the top bar (100dvh − 68px), the
-     book's own height (stage width over the page ratio) and the
-     stage margin + Open row under the book (~98px). It clamps at
-     zero, so on a short screen the book sits exactly where it always
-     sat, and caps at 30dvh so a very tall screen does not strand it.
-     Opening returns the margin to zero on the swing's own clock, so
-     the book rises into its open position as the cover turns and the
-     hand-over lands where it always landed; the open pose (which
-     must sit exactly where the spread sits) holds it at zero with
-     transitions off, as it already does for the transform. In
-     practice this width is always single-page mode: the alignment
-     machinery that owns the stage on wide screens never runs here. */
-  .cb-book{margin-top:clamp(0px,calc((100dvh - 166px - (100cqw / var(--r))) / 2),30dvh);transition:transform .85s cubic-bezier(.22,.8,.24,1) .07s,margin-top .85s cubic-bezier(.22,.8,.24,1) .07s}
-  .cbook.opening .cb-book,.cbook.cb-openpose .cb-book{margin-top:0}
+  /* Tall-phone placement lives on the .cb-lift wrapper now (see
+     the .cb-lift rules above): the lift amount is computed in
+     app.js (closedLiftPx, the formula this block used to carry as
+     a margin) and animated as a transform, never as margin-top —
+     a layout property on the swing's clock forced a reflow of the
+     stage on every frame of every phone opening. */
 }
-@media (prefers-reduced-motion:reduce){.cb-hinge,.cb-book,.cb-shadow{transition:none}}
+@media (prefers-reduced-motion:reduce){.cb-hinge,.cb-book,.cb-shadow,.cb-lift{transition:none}}
 /* Inside a spread each page is half the width: layouts breathe smaller */
 .book-spread .page-inner{max-width:none}
 .book-spread .cover{max-width:none;padding:10px 0 4px}
@@ -888,7 +913,12 @@ body.admin-mode .app{max-width:none;padding:0}
 .phone-ui .album-topbar{justify-content:center}
 .phone-ui .album-controls{display:none}
 .phone-ui .album-name{text-align:center}
-.phone-ui.album-closed .album-topbar{display:none}
+/* The bar is invisible on the cover screen but KEEPS its seat:
+   visibility, not display:none. When the book opens and the bar
+   returns, nothing above the book changes height, so the revealed
+   spread does not jump — the lid restructure's no-movement rule
+   covers the chrome around the book too, not just the book. */
+.phone-ui.album-closed .album-topbar{visibility:hidden}
 
 /* The All-pages control inside the page row (phones only). */
 .pages-btn{display:none}

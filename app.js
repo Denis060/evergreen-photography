@@ -952,10 +952,51 @@ function buildAlbumView(album, chapters, photos, project, container, opts) {
   function coverBoardSrc() {
     return cover ? imgUrl(cover.external_url || "", isNarrowScreen() ? 900 : 1600) : "";
   }
+  /* The swing bitmap: while the front board is rotating, iOS
+     re-rasterises its layer every frame, and a full-size master
+     (the board's resting 1600px variant, over a 2400px original)
+     is a flicker/checkerboard suspect. For the swing only, the
+     board's photo is swapped to a variant sized at roughly twice
+     the cover's rendered CSS width — indistinguishable in motion,
+     far cheaper to re-rasterise. The width is derived from the
+     stage's own geometry (the stage is min(526px, 88%) of the
+     album body, capped by the alignment at the same figure), so
+     the URL the gate decodes is the URL the swing will request.
+     The resting book keeps its full-quality variant; after a
+     close-back settles, finishCloseNow swaps the board back. */
+  function swingCoverSrc() {
+    if (!cover || !cover.external_url) return "";
+    var bodyW = 0;
+    var body = q("#album-body");
+    try { bodyW = (body && body.clientWidth) || container.clientWidth || 0; } catch (e) {}
+    if (!bodyW) bodyW = 1000;
+    var boardW = Math.min(526, 0.88 * bodyW);
+    /* The tip-on print occupies ~66% of the board's width (80% of
+       the padded content box); a full-bleed board is all photo. */
+    var frac = coverStyle === "bleed" ? 1 : 0.66;
+    var w = Math.max(600, Math.min(1600, Math.round(boardW * frac * 2)));
+    return imgUrl(cover.external_url, w);
+  }
+  function frontCoverImg(root) {
+    return root ? root.querySelector(".cb-front img") : null;
+  }
+  function applySwingBitmap(root) {
+    var img = frontCoverImg(root);
+    if (!img) return;
+    var s = swingCoverSrc();
+    if (s && img.getAttribute("src") !== s) img.src = s;
+  }
+  function restoreCoverBitmap(root) {
+    var img = frontCoverImg(root);
+    if (!img) return;
+    var s = coverBoardSrc();
+    if (s && img.getAttribute("src") !== s) img.src = s;
+  }
   function closedBookSrcs() {
     var out = [], seen = {};
     function add(s) { if (s && !seen[s]) { seen[s] = 1; out.push(s); } }
     add(coverBoardSrc());
+    add(swingCoverSrc());
     viewIndices(0).forEach(function (i) { pageSrcs(pages[i]).forEach(add); });
     return out;
   }
@@ -979,13 +1020,21 @@ function buildAlbumView(album, chapters, photos, project, container, opts) {
      Book mode now begins with the album as a physical object: a closed
      hardcover at a slight angle (front board, spine, and the page block
      sunk between the boards), its thickness computed from the page
-     count. Opening swings the front board around its hinge while the
-     book un-yaws and recentres into the first spread; the resting open
-     book is the same DOM as always — the closed stage is only the
-     arrival and the way back. Previous on the first spread closes it
-     again. The swing obeys the decode gate: the first spread is fully
-     decoded before the board may move, and nothing inside the book
-     ever fades. */
+     count. Structurally the closed stage is a LID, not a state the
+     book swaps into: the real open book is rendered underneath it
+     (renderClosed), opaque paper backing hides that book completely,
+     and opening animates only the lid — the front board swings around
+     its hinge while the lid's book un-yaws and recentres — until the
+     lid is lifted off a book that never moved. The previous
+     architecture ended the swing by swapping the DOM for the real
+     spread; on iOS that swap (plus a layout-property animation in
+     the phone lift, plus the title page living in the stage's
+     transformed context) kept producing a flicker that Chromium
+     frame tests could not reproduce, so the swap is gone. Previous
+     on the first spread lays the lid back and closes it again. The
+     swing obeys the decode gate: the first spread is fully decoded
+     before the board may move, and nothing inside the book ever
+     fades. */
   var openingBook = false, closingBook = false, openTimer = null, closeTimer = null;
   function reducedMotionNow() {
     try { return !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches); } catch (e) { return false; }
@@ -1048,27 +1097,36 @@ function buildAlbumView(album, chapters, photos, project, container, opts) {
       '<div class="cb-foot">Photography by Mr. William</div></div>';
   }
 
-  /* ----- opening geometry: making the swap invisible -----
-     The flick at the end of the opening swing, found by frame
-     capture on the real path: there was no blank frame — the swing
-     itself was clean — but the hand-over was a one-frame CUT. The
-     title page revealed under the swinging cover was rendered at the
-     closed stage's own size and in the closed stage's layout context
-     (no .book-spread rules, so the cover photo ran taller, the title
-     larger, the meta line wrapped), and the moment the swing ended
-     the DOM swapped to the real spread, where the same page reflowed
-     smaller and the whole book jumped wider and taller. Two fixes:
-     (1) the block's top page now renders inside the SAME context the
-     spread will give it — a full .book-spread (or .book-single)
-     render sliced to the title page's half, exactly like a flip
-     face — so its layout is the settled layout from the first frame;
-     (2) the closed stage is measured against the real spread before
-     it is built (probeClosedAlign): its width, page ratio and end
-     pose are corrected so the top page lands pixel-for-pixel where
-     the spread's title page will sit. The swap then changes only
-     what a real opening changes: the cover's inside becomes the
-     endpaper page as the book settles into its case. */
+  /* ----- opening geometry: the lid lands on the real book -----
+     The opening is no longer a swap. The real open book (view 0,
+     the exact DOM renderPage produces) is rendered UNDER the
+     closed stage before any swing, at its final resting geometry,
+     and it is never re-parented, reflowed or re-rendered by the
+     opening: the closed stage is a lid that lifts off it. What the
+     alignment below still has to guarantee is that the lid's own
+     top page — the title page printed on the page block, rendered
+     inside the same .book-spread context the spread gives it, like
+     a flip face — lands pixel-for-pixel where the real title page
+     sits beneath, so the moment the lid is removed nothing the eye
+     is resting on changes. The stage is measured against the real
+     under-book (measureBookTarget): its width, page ratio and end
+     pose are corrected before the lid is built, then refined
+     empirically against the built lid (refineClosedAlign). */
   var cbAlign = null;
+  /* The centring lift for the CURRENT lid build, computed once by
+     the top-level builders (renderClosed / swapToClosed) from the
+     settled layout and reused by every refine rebuild: the refine
+     loop rebuilds the lid mid-measurement, and recomputing the
+     lift there reads transient layout (see closedLiftPx). */
+  var cbLift = null;
+  /* Single mode only: the real page's measured size, so the lid's
+     top page can be laid out at exactly that size (see
+     toppageHtml) instead of at the narrower stage's width — a
+     transform can match a page's outer box, but only a same-size
+     layout matches its inside: at the stage's width the title
+     page's meta line wraps where the real page's does not, and
+     the photo frame gives up the height the extra line takes. */
+  var cbTargetSize = null;
   /* Solve the stage from a measured title-page rect: top page width
      = stageW - sq and sq = 1.2% of stageW, so stageW = pageWidth /
      0.988; the book's ratio is then nudged so the top page's height
@@ -1089,22 +1147,39 @@ function buildAlbumView(album, chapters, photos, project, container, opts) {
     };
   }
   /* Returns the title page's rect relative to the album body (the
-     target the closed stage must land on), or null. */
-  function probeClosedAlign() {
+     target the closed stage must land on), or null. The rect is
+     measured on the REAL open book already rendered beneath the
+     closed stage — the earlier probe build (a throwaway spread
+     written into the body, measured, then replaced) is gone: the
+     book it probed for is simply there now. */
+  function measureBookTarget() {
     cbAlign = null;
-    if (!spreadActive()) return null; /* single mode keeps the tuned stage */
+    cbTargetSize = null;
     var body = q("#album-body");
     if (!body) return null;
-    /* The probe book wears the resting book's own classes and vars
-       (is-spread, --sar): on a landscape phone the .land-ui rules
-       fit the resting spread by height, and the closed stage must
-       be solved against THAT spread — probing the natural-width
-       book would align the swing to a spread that never rests. */
-    body.innerHTML = '<div class="book is-spread" style="' + stackVars() + ";--sar:" + fmtRatio(2 * bookPageRatio(album)) + '"><div class="book-board"><div class="book-pages"><div class="stack-l"></div>' +
-      spreadDivHtml(spreadOf(0)) + '</div></div></div>';
-    var pg = body.querySelector(".book-page.right");
+    var bookEl = body.querySelector(".book:not(.cbook)");
+    if (!bookEl) return null;
+    var br = body.getBoundingClientRect();
+    if (!spreadActive()) {
+      var sp = bookEl.querySelector(".book-page.single");
+      if (!sp) return null;
+      var sr = sp.getBoundingClientRect();
+      if (!sr.width || !sr.height) return null;
+      cbTargetSize = { w: sr.width, h: sr.height };
+      /* Single mode: the stage keeps its tuned resting width (the
+         cover screen is sized as designed, narrower than the open
+         book), so the swing's end pose grows the book onto the
+         real page by transform instead — seeded at identity here
+         and solved empirically by refineClosedAlign against this
+         rect. Without this the lid's top page and the page beneath
+         were different sizes, and the hand-over showed the page
+         stepping up a size the moment the lid lifted. */
+      cbAlign = { single: true, scale: 1, tx: 0, ty: 0 };
+      return { left: sr.left - br.left, top: sr.top - br.top, width: sr.width, height: sr.height };
+    }
+    var pg = bookEl.querySelector(".book-page.right");
     if (!pg) return null;
-    var br = body.getBoundingClientRect(), pr = pg.getBoundingClientRect();
+    var pr = pg.getBoundingClientRect();
     computeAlign(pr, br, body.clientWidth);
     if (!cbAlign) return null;
     return { left: pr.left - br.left, top: pr.top - br.top, width: pr.width, height: pr.height };
@@ -1122,6 +1197,37 @@ function buildAlbumView(album, chapters, photos, project, container, opts) {
     var body = q("#album-body");
     var root = q(".cbook");
     if (!body || !root || !cbAlign || !target) return;
+    if (cbAlign.single) {
+      /* Single mode: solve the end pose's grow-and-settle transform
+         (--cb-ss/--cb-tx/--cb-ty on the root, consumed by the
+         .cb-single opening/openpose rules). Scale is corrected
+         first and alone — translation is only exact once the size
+         is right — then translation; a third pass mops up. The top
+         page and the real page share the page's aspect, so one
+         uniform scale serves both axes. */
+      for (var pass1 = 0; pass1 < 3; pass1++) {
+        root.classList.add("cb-openpose");
+        /* The truth inside the block's face is the page itself: it
+           is laid out at the real page's size (toppageHtml) and
+           can overflow the face, so measure it, not the face. */
+        var tp1 = root.querySelector(".cb-toppage .book-page") || root.querySelector(".cb-toppage");
+        if (!tp1) { root.classList.remove("cb-openpose"); return; }
+        var br1 = body.getBoundingClientRect(), tr1 = tp1.getBoundingClientRect();
+        root.classList.remove("cb-openpose");
+        var dx1 = target.left - (tr1.left - br1.left);
+        var dy1 = target.top - (tr1.top - br1.top);
+        var dw1 = target.width - tr1.width;
+        var dh1 = target.height - tr1.height;
+        if (Math.abs(dx1) < 0.75 && Math.abs(dy1) < 0.75 && Math.abs(dw1) < 0.75 && Math.abs(dh1) < 0.75) return;
+        if (pass1 === 0 && Math.abs(dw1) > 0.75 && tr1.width) cbAlign.scale = (cbAlign.scale || 1) * (target.width / tr1.width);
+        else { cbAlign.tx = (cbAlign.tx || 0) + dx1; cbAlign.ty = (cbAlign.ty || 0) + dy1; }
+        var freshLid1 = elFromHtml(closedHtml());
+        root.replaceWith(freshLid1);
+        root = q(".cbook");
+        if (!root) return;
+      }
+      return;
+    }
     for (var pass = 0; pass < 2; pass++) {
       root.classList.add("cb-openpose");
       var tp = root.querySelector(".cb-toppage");
@@ -1142,7 +1248,10 @@ function buildAlbumView(album, chapters, photos, project, container, opts) {
         mtop: cbAlign.mtop,
         pady: (cbAlign.pady || 0) + dy
       };
-      body.innerHTML = closedHtml();
+      /* Rebuild ONLY the lid: the open book beneath is the reader's
+         book and is never rewritten by alignment. */
+      var freshLid = elFromHtml(closedHtml());
+      root.replaceWith(freshLid);
       root = q(".cbook");
       if (!root) return;
     }
@@ -1150,18 +1259,79 @@ function buildAlbumView(album, chapters, photos, project, container, opts) {
   /* The block's top page: the title page in its settled layout
      context. In spread terms it is the right half of view 0's spread
      (the blank left slot rides along inside the 200%-wide wrapper
-     and is clipped away, exactly as a flip face slices a spread). */
+     and is clipped away, exactly as a flip face slices a spread).
+     In single mode the top page is the page the book was closed
+     from: the title page normally, but the endpaper when the book
+     was shut from the endpaper (a phone's page -1) — it is the
+     block's first leaf, and the book beneath the lid rests on that
+     same page, so the lid's removal cannot change what shows. */
+  /* Single mode's top page rides in a context sized to the real
+     page (cbTargetSize, measured off the book beneath): the page
+     inside lays out exactly as the reader's page does — same
+     wraps, same photo height — and the block's face clips the
+     overflow until the end pose lands it. Without a measurement
+     the context simply fills the face, as before. */
+  function topCtxSize() {
+    if (!cbTargetSize) return "";
+    return ' style="width:' + cbTargetSize.w.toFixed(1) + 'px;height:' + cbTargetSize.h.toFixed(1) + 'px;right:auto;bottom:auto"';
+  }
   function toppageHtml() {
     if (bookSpread()) {
       return '<div class="book-spread cb-topctx">' + pageSlot(null, "left") + pageSlot(0, "right") + '</div>';
     }
-    return '<div class="book-single cb-topctx">' + pageSlot(0, "single") + '</div>';
+    if (state.page === -1) {
+      return '<div class="book-single cb-topctx"' + topCtxSize() + '>' + endpaperSlot("single") + '</div>';
+    }
+    return '<div class="book-single cb-topctx"' + topCtxSize() + '>' + pageSlot(0, "single") + '</div>';
   }
 
-  /* The closed book as a 3D object. Faces (see styles.css .cb-*):
-     back board at z=0, spine down the left, the page block (fore-edge
-     and head faces plus the title page on top) sunk between the boards
-     by the squares, and the front board on a hinge at z=thickness.
+  /* The portrait-phone centring lift, in px. It used to be a
+     margin-top on .cb-book — a LAYOUT property animated on the
+     swing's clock, so every frame of every phone opening forced a
+     reflow of the stage (and on iOS, a repaint to go with it). The
+     lift is now a translateY on the .cb-lift wrapper (styles.css),
+     computed here with the formula the CSS used: half the slack
+     between the viewport height left under the top bar (100dvh −
+     166px), the book's own height (stage width over the page
+     ratio) and the stage margin + Open row under the book, clamped
+     to [0, 30dvh]. The condition is the one the CSS media query
+     used — the WINDOW at most 640px wide — so the admin preview's
+     phone frame (a narrow box in a wide window) does not take the
+     lift, exactly as before. */
+  function closedLiftPx() {
+    try { if (!window.matchMedia || !window.matchMedia("(max-width: 640px)").matches) return 0; } catch (e) { return 0; }
+    var body = q("#album-body");
+    var bodyW = 0;
+    try { bodyW = (body && body.clientWidth) || container.clientWidth || 0; } catch (e) {}
+    if (!bodyW) return 0;
+    var stageW = Math.min(526, 0.88 * Math.min(bodyW, 1080));
+    /* The visible height, from the visual viewport when there is
+       one: window.innerHeight is not a stable witness mid-build —
+       it shifts with a phone's URL bar, and some engines inflate
+       it transiently during the alignment refine's forced reflows
+       (measured in testing: 844 at rest, 1249 mid-refine, which
+       tripled the lift and pushed the Open button under the tab
+       bar). visualViewport.height stayed true throughout. */
+    var vh = (window.visualViewport && window.visualViewport.height) || window.innerHeight || 0;
+    if (!stageW || !vh) return 0;
+    /* The phone top bar now keeps its seat while invisible on the
+       cover screen (visibility, not display:none — see styles.css),
+       so the book's flow position starts one bar lower than when
+       the lift was tuned; the bar's measured height comes back out
+       of the lift so the closed book rests exactly where it did. */
+    var barH = 0;
+    try { var bar = q(".album-topbar"); if (bar) barH = bar.offsetHeight || 0; } catch (e) {}
+    var lift = (vh - 166 - barH - stageW / bookPageRatio(album)) / 2;
+    return Math.max(0, Math.min(lift, vh * 0.30));
+  }
+
+  /* The closed book as a 3D object — and, structurally, a LID: its
+     root is an opaque, paper-backed layer laid over the real open
+     book (see renderClosed), and opening it only ever animates
+     this layer. Faces (see styles.css .cb-*): back board at z=0,
+     spine down the left, the page block (fore-edge and head faces
+     plus the title page on top) sunk between the boards by the
+     squares, and the front board on a hinge at z=thickness.
      --tn (page count) and --r (page ratio) feed the CSS thickness
      formula; lengths resolve in container units against .cb-stage. */
   function closedHtml() {
@@ -1172,6 +1342,12 @@ function buildAlbumView(album, chapters, photos, project, container, opts) {
     var rootStyle = decls;
     if (aligned && cbAlign.endx) rootStyle += (rootStyle ? ";" : "") + "--cb-endx:" + cbAlign.endx.toFixed(1) + "px";
     if (aligned && cbAlign.pady) rootStyle += (rootStyle ? ";" : "") + "padding-top:" + cbAlign.pady.toFixed(1) + "px";
+    /* Single mode's end-pose grow (see measureBookTarget): the vars
+       ride the root; identity values are emitted too, so a rebuilt
+       lid never inherits a stale solve from a previous build. */
+    if (single && cbAlign && cbAlign.single) rootStyle += (rootStyle ? ";" : "") + "--cb-ss:" + (cbAlign.scale || 1).toFixed(4) + ";--cb-tx:" + (cbAlign.tx || 0).toFixed(1) + "px;--cb-ty:" + (cbAlign.ty || 0).toFixed(1) + "px";
+    var lift = cbLift != null ? cbLift : closedLiftPx();
+    if (lift > 0) rootStyle += (rootStyle ? ";" : "") + "--cb-lifty:" + lift.toFixed(1) + "px";
     var stageStyle = aligned ? ' style="width:' + cbAlign.stageW.toFixed(1) + "px;margin-top:" + cbAlign.mtop.toFixed(1) + 'px"' : "";
     var bookRatio = aligned ? cbAlign.ratio : r;
     /* --cbr (the page ratio) rides on the root so the landscape-phone
@@ -1186,6 +1362,12 @@ function buildAlbumView(album, chapters, photos, project, container, opts) {
       ? '<button type="button" class="cb-openbtn" id="open-book-btn">Open Album <span class="cb-arr" aria-hidden="true">→</span></button>'
       : '<button type="button" class="text-action" id="open-book-btn">Open the book</button>';
     return '<div class="book cbook' + (single ? " cb-single" : "") + '"' + (rootStyle ? ' style="' + rootStyle + '"' : "") + '>' +
+      /* The lift wrapper carries the stage AND the Open row (and,
+         through the stage, the floor shadow): the portrait-phone
+         centring lift is a transform on this one wrapper, so book,
+         shadow and button rise and settle together on the swing's
+         clock and no layout property ever animates. */
+      '<div class="cb-lift' + (lift > 0 ? " cb-lifted" : "") + '">' +
       '<div class="cb-stage"' + stageStyle + '>' +
         '<div class="cb-shadow"><div class="cb-shadow-fx"></div></div>' +
         '<div class="cb-book" style="aspect-ratio:' + fmtRatio(bookRatio) + ";--tn:" + pages.length + ";--r:" + fmtRatio(r) + '">' +
@@ -1201,6 +1383,7 @@ function buildAlbumView(album, chapters, photos, project, container, opts) {
         '</div>' +
       '</div>' +
       '<div class="cb-openrow">' + openBtn + '</div>' +
+      '</div>' +
     '</div>';
   }
   /* A spine only carries the title when it is thick enough to read. */
@@ -1213,11 +1396,22 @@ function buildAlbumView(album, chapters, photos, project, container, opts) {
     state.overview = false;
     lastSpreadState = spreadActive();
     syncUiClasses();
-    /* Measure the destination spread first (synchronously, before
-       any paint) so the closed stage can be built to land on it,
-       then refine the built stage against that measurement. */
-    var alignTarget = probeClosedAlign();
-    q("#album-body").innerHTML = closedHtml();
+    /* The open book goes down FIRST: the real book, at the current
+       view, fully rendered and wired exactly as renderPage leaves
+       it. The closed stage is then laid over it as an opaque lid
+       (styles.css .cbook). The book beneath is the book the reader
+       will read — opening removes the lid and changes nothing
+       about it, so there is no hand-over left to get wrong.
+       Measure its title page (synchronously, before any paint) so
+       the lid can be built to land on it, then refine the built
+       lid against that measurement. */
+    var body = q("#album-body");
+    body.innerHTML = bookHtml();
+    wirePhotoActions();
+    wirePageExtras();
+    var alignTarget = measureBookTarget();
+    cbLift = closedLiftPx();
+    body.insertAdjacentHTML("beforeend", closedHtml());
     if (alignTarget) refineClosedAlign(alignTarget);
     q("#page-count").textContent = pages.length + " pages";
     var ovBtn = q("#overview-btn");
@@ -1270,12 +1464,19 @@ function buildAlbumView(album, chapters, photos, project, container, opts) {
     openingBook = true;
     /* The swing's first frames are the board itself and the title
        page it reveals: gate on both. decodeView(0) covers the title
-       page; the board's own photo URL is probed by name so the face
-       the eye is watching is decoded even if the two ever diverge. */
-    Promise.all([decodeView(0), freshDecode(coverBoardSrc())]).then(function () {
+       page (the real one, already rendered beneath the lid); the
+       board's own photo URL is probed by name so the face the eye
+       is watching is decoded even if the two ever diverge; and the
+       swing bitmap (below) is decoded before the board may carry
+       it into the turn. */
+    Promise.all([decodeView(0), freshDecode(coverBoardSrc()), freshDecode(swingCoverSrc())]).then(function () {
       if (!openingBook) return; /* finished instantly meanwhile */
       var root = q(".cbook");
       if (!root || reducedMotionNow()) { finishOpenNow(); return; }
+      /* The board turns on the display-sized bitmap, not the
+         resting master: the swap and the swing start in the same
+         task, so no resting frame ever shows the smaller variant. */
+      applySwingBitmap(root);
       root.classList.add("opening");
       openTimer = whenSwingEnds(q(".cb-hinge"), q(".cb-book"), finishOpenNow);
     });
@@ -1285,13 +1486,36 @@ function buildAlbumView(album, chapters, photos, project, container, opts) {
     if (!openingBook && state.opened) return;
     openingBook = false;
     state.opened = true;
-    renderBookSurface();
+    state.overview = false;
+    var root = q(".cbook");
+    var under = q(".book:not(.cbook) .book-board");
+    if (root && under) {
+      /* Lift the lid off. The open book beneath was rendered before
+         the swing and has not moved, reflowed or repainted since:
+         there is nothing to hand over, only chrome to restore —
+         the work renderPage would do around a render, without the
+         render. */
+      root.remove();
+      lastSpreadState = spreadActive();
+      syncUiClasses();
+      q("#page-count").textContent = countText();
+      var ovBtn = q("#overview-btn");
+      if (ovBtn && state.mode === "book") ovBtn.style.display = "";
+      var navP = q("#book-nav");
+      if (navP) navP.style.display = "";
+      warmAround();
+    } else {
+      /* No layered stage to lift (a path that never built one):
+         fall back to the plain render. */
+      renderBookSurface();
+    }
   }
   /* Closing back holds the painted open book until the closed
      book's images are proven in hand (gateClosedBookPaint), then
-     swaps and swings shut. closeSwapped records whether the swap
-     happened, so finishCloseNow knows whether a closed DOM exists
-     to keep or the closed book still has to be shown. */
+     lays the lid over it and swings it shut. closeSwapped records
+     whether the lid was laid, so finishCloseNow knows whether a
+     closed DOM exists to keep or the closed book still has to be
+     shown. */
   var closeGen = 0, closeSwapped = false;
   function closeBook() {
     if (!state.opened || openingBook || closingBook || state.mode !== "book") return;
@@ -1322,22 +1546,25 @@ function buildAlbumView(album, chapters, photos, project, container, opts) {
       renderClosed();
       return;
     }
-    /* Measure the live spread before replacing it, so the closed
-       book's open pose starts exactly where the spread sits (the
-       same alignment the opening lands on, run in reverse). The
+    /* Lay the lid OVER the open book: the book stays exactly where
+       it is, painted, and becomes the under-book the closed state
+       rests on. (If the body is showing something else — the
+       overview can be on screen when Previous is pressed — put the
+       book back first, so what the lid covers is the book.) Then
+       measure the book before covering it, so the closed book's
+       open pose starts exactly where the book sits (the same
+       alignment the opening lands on, run in reverse). The
        measurement happens now, after the paint gate, so it reads
        the layout the reader is actually looking at. */
-    var liveTarget = null;
-    if (spreadActive()) {
-      var body0 = q("#album-body");
-      var livePg = body0 && body0.querySelector(".book-page.right");
-      if (livePg) {
-        var br0 = body0.getBoundingClientRect(), pr0 = livePg.getBoundingClientRect();
-        computeAlign(pr0, br0, body0.clientWidth);
-        liveTarget = { left: pr0.left - br0.left, top: pr0.top - br0.top, width: pr0.width, height: pr0.height };
-      }
+    var body1 = q("#album-body");
+    if (!body1.querySelector(".book:not(.cbook) .book-board")) {
+      body1.innerHTML = bookHtml();
+      wirePhotoActions();
+      wirePageExtras();
     }
-    q("#album-body").innerHTML = closedHtml();
+    var liveTarget = measureBookTarget();
+    cbLift = closedLiftPx();
+    body1.insertAdjacentHTML("beforeend", closedHtml());
     closeSwapped = true;
     if (liveTarget) refineClosedAlign(liveTarget);
     q("#page-count").textContent = pages.length + " pages";
@@ -1348,6 +1575,12 @@ function buildAlbumView(album, chapters, photos, project, container, opts) {
     var root = q(".cbook");
     root.classList.add("cb-closing");
     applySpineTitle(root);
+    /* The closing swing turns the board too: it carries the
+       display-sized swing bitmap (decoded by the paint gate),
+       swapped in now, while the board's printed face is still
+       turned away in the open pose. finishCloseNow restores the
+       full-quality variant once the book is at rest. */
+    applySwingBitmap(root);
     /* Start from the open pose with transitions off, then release:
        the same choreography as opening, run backwards. */
     root.classList.add("cb-openpose");
@@ -1379,18 +1612,19 @@ function buildAlbumView(album, chapters, photos, project, container, opts) {
     }
     if (closeSwapped) {
       /* The DOM that swung shut IS the resting closed book, and its
-         images were probe-decoded before the swap, so it is fully
-         painted. The old finish rebuilt it through renderClosed —
-         throwing those painted <img> elements away for fresh ones
-         that could sit beige until the next view forced a paint.
-         Keep the DOM; just wire it up and re-hide the open book's
-         chrome (a mode switch may have re-shown it meanwhile). */
+         images were probe-decoded before the lid was laid, so it is
+         fully painted. Keep the DOM; just wire it up and re-hide
+         the open book's chrome (a mode switch may have re-shown it
+         meanwhile). The board's photo goes back to its full-quality
+         variant now the swing is over — that URL was probe-decoded
+         by the same gate, so the swap paints instantly. */
       closeSwapped = false;
       var ovBtn = q("#overview-btn");
       if (ovBtn) ovBtn.style.display = "none";
       var navB = q("#book-nav");
       if (navB) navB.style.display = "none";
       q("#page-count").textContent = pages.length + " pages";
+      restoreCoverBitmap(root);
       wireClosedBook();
       warmAround();
     } else {
@@ -2014,6 +2248,21 @@ function buildAlbumView(album, chapters, photos, project, container, opts) {
     if (!document.contains(container)) return;
     clearTimeout(resizeTimer);
     resizeTimer = setTimeout(function () {
+      /* The closed book's centring lift is a JS-computed transform
+         now (it was a CSS margin the engine recomputed for free):
+         refresh it on any resize that leaves the lid resting, so a
+         plain viewport change (a phone's URL bar settling, a
+         window dragged taller) cannot strand the book off-centre. */
+      var lidRoot = q(".cbook");
+      if (lidRoot && !openingBook && !closingBook) {
+        var liftEl = lidRoot.querySelector(".cb-lift");
+        if (liftEl) {
+          var nl = closedLiftPx();
+          cbLift = nl;
+          if (nl > 0) { lidRoot.style.setProperty("--cb-lifty", nl.toFixed(1) + "px"); liftEl.classList.add("cb-lifted"); }
+          else { lidRoot.style.removeProperty("--cb-lifty"); liftEl.classList.remove("cb-lifted"); }
+        }
+      }
       var phone = phoneLayout();
       if (phone !== lastPhoneUi) {
         lastPhoneUi = phone;
