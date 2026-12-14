@@ -134,7 +134,7 @@ body.immersive .admin-side{top:0;height:100vh;height:100dvh}
 .cover-meta{margin-top:10px;font-size:12px;letter-spacing:.22em;text-transform:uppercase;color:var(--meta)}
 .gold-rule{width:44px;height:1px;background:var(--gold);margin:20px auto}
 .cover-ways{margin-top:22px;font-size:11px;letter-spacing:.22em;text-transform:uppercase;color:var(--meta)}
-.cover-ways button{display:inline-flex;align-items:center;background:none;border:none;border-bottom:1px solid transparent;border-radius:0;padding:8px 3px;min-height:38px;font-size:11px;letter-spacing:.22em;text-transform:uppercase;color:var(--gold-deep);cursor:pointer}
+.cover-ways button{display:inline-flex;align-items:center;background:none;border:none;border-bottom:1px solid transparent;border-radius:0;padding:8px 3px;min-height:44px;font-size:11px;letter-spacing:.22em;text-transform:uppercase;color:var(--gold-deep);cursor:pointer}
 .cover-ways button:hover{color:var(--heading);border-bottom-color:var(--gold)}
 .cover-foot{margin-top:30px;font-size:11px;letter-spacing:.18em;text-transform:uppercase;color:var(--faint)}
 
@@ -283,7 +283,27 @@ body.immersive .admin-side{top:0;height:100vh;height:100dvh}
 .cb-cover-bleed .cb-meta{color:#f4efe3}
 .cb-cover-bleed .cb-foot{color:#f4efe3}
 .cb-openrow{text-align:center;margin-top:38px}
-@media (max-width:640px){.cbook{--yaw:19deg}.cb-stage{perspective:1600px}}
+@media (max-width:640px){
+  .cbook{--yaw:19deg}
+  .cb-stage{perspective:1600px}
+  /* Tall-phone placement: the resting closed book is lifted toward
+     the middle of the screen instead of hugging the top bar. The
+     lift is a margin on the book itself: half the slack between the
+     viewport height left under the top bar (100dvh − 68px), the
+     book's own height (stage width over the page ratio) and the
+     stage margin + Open row under the book (~98px). It clamps at
+     zero, so on a short screen the book sits exactly where it always
+     sat, and caps at 30dvh so a very tall screen does not strand it.
+     Opening returns the margin to zero on the swing's own clock, so
+     the book rises into its open position as the cover turns and the
+     hand-over lands where it always landed; the open pose (which
+     must sit exactly where the spread sits) holds it at zero with
+     transitions off, as it already does for the transform. In
+     practice this width is always single-page mode: the alignment
+     machinery that owns the stage on wide screens never runs here. */
+  .cb-book{margin-top:clamp(0px,calc((100dvh - 166px - (100cqw / var(--r))) / 2),30dvh);transition:transform .85s cubic-bezier(.22,.8,.24,1) .07s,margin-top .85s cubic-bezier(.22,.8,.24,1) .07s}
+  .cbook.opening .cb-book,.cbook.cb-openpose .cb-book{margin-top:0}
+}
 @media (prefers-reduced-motion:reduce){.cb-hinge,.cb-book,.cb-shadow{transition:none}}
 /* Inside a spread each page is half the width: layouts breathe smaller */
 .book-spread .page-inner{max-width:none}
@@ -347,7 +367,7 @@ body.immersive .admin-side{top:0;height:100vh;height:100dvh}
 .book .book-page .cover h1{margin-top:8px;font-size:1.55rem}
 .book .book-page .gold-rule{margin:6px auto}
 .book .book-page .cover-ways{margin-top:8px;font-size:10px;letter-spacing:.13em}
-.book .book-page .cover-ways button{font-size:10px;letter-spacing:.13em;min-height:30px}
+.book .book-page .cover-ways button{font-size:10px;letter-spacing:.13em;min-height:44px}
 .book .book-page .cover-foot{margin-top:10px}
 /* Cover treatments chosen in the Book Designer. Full-bleed: the photo
    fills the cover page (the page carries .bleed, so no padding) and
@@ -388,7 +408,7 @@ body.immersive .admin-side{top:0;height:100vh;height:100dvh}
 .writeup-page .kicker{letter-spacing:.3em;text-transform:uppercase;font-size:.75rem;color:var(--gold-deep)}
 .writeup-page h2{font-size:2.2rem;color:var(--heading);margin:16px 0 20px}
 .writeup-page p{font-family:var(--serif);font-size:1.32rem;line-height:1.75;color:var(--ink);max-width:620px;margin:0 auto 18px;text-align:left}
-.writeup-body p:first-child::first-letter{font-family:var(--serif);font-size:3.1em;line-height:.85;float:left;padding:6px 10px 0 0;color:var(--heading);font-weight:600}
+.writeup-body p.dropcap::first-letter{font-family:var(--serif);font-size:3.1em;line-height:.85;float:left;padding:6px 10px 0 0;color:var(--heading);font-weight:600}
 .writeup-frame{max-width:520px;margin:28px auto 0}
 .writeup-frame img{width:100%}
 .chapter-head{text-align:center;padding:34px 0 18px}
@@ -498,7 +518,7 @@ html[data-theme="dark"] .thankyou-page .actions .btn{background:var(--gold);bord
 /* Overlays: lightbox + story */
 .overlay{position:fixed;inset:0;background:rgba(8,10,8,.96);z-index:100;display:flex;flex-direction:column;align-items:center;justify-content:center}
 .overlay img.stage{max-width:96vw;max-height:82vh;object-fit:contain}
-.overlay-bar{position:absolute;top:0;left:0;right:0;z-index:3;display:flex;justify-content:space-between;align-items:center;gap:10px;padding:calc(12px + env(safe-area-inset-top)) 16px 12px;color:#e9e5da}
+.overlay-bar{position:absolute;top:0;left:0;right:0;z-index:3;display:flex;justify-content:space-between;align-items:center;gap:10px;padding:calc(12px + env(safe-area-inset-top)) 16px 12px;color:#e9e5da;background:#080a08;border-bottom:1px solid rgba(255,255,255,.08)}
 .overlay-bar .caption{font-family:var(--serif);font-style:italic;font-size:1.15rem;overflow-wrap:anywhere;min-width:0}
 .overlay-bar>span:last-child{display:flex;gap:6px;flex:0 0 auto;flex-wrap:wrap;justify-content:flex-end}
 .overlay-btn{background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.25);color:#fff;border-radius:999px;padding:8px 14px;min-height:44px;font-size:.82rem;letter-spacing:.08em;text-transform:uppercase}
@@ -581,6 +601,41 @@ table.admin-table td{border-bottom:1px solid var(--paper-line);padding:10px 6px;
   .album-topbar .mode-switch button{margin:0 6px;font-size:.76rem}
   .album-topbar .mode-switch button + button::before{left:-6px}
   .share-btn{font-size:.76rem}
+}
+
+@media (max-width:560px){
+  /* The album's name has first claim on the top bar: the controls
+     compress (tighter gaps, tighter tracking, and the overview
+     label shortens to "Pages" — see fitOvLabel in app.js) so a
+     readable stretch of the title always survives instead of
+     collapsing to a two-letter stub with an ellipsis. */
+  .album-topbar{gap:8px}
+  .album-topbar .album-name{letter-spacing:.1em}
+  .album-controls{gap:8px}
+  .album-topbar .mode-switch button{margin:0 3px;letter-spacing:.03em}
+  .album-topbar .mode-switch button + button::before{left:-3px}
+  .album-topbar .share-btn{letter-spacing:.03em}
+}
+
+@media (max-width:480px){
+  /* The cover meta line (event · date · place) on one line. At full
+     size and tracking it wraps at phone widths, so the meta type
+     steps down to the 9.5px legibility floor with its tracking
+     eased, and the layout gives it back width everywhere it can:
+     the closed book takes the full phone width, its board padding
+     slims, and the book's page and board padding tighten a few
+     pixels. Together those hold a typical event meta on a single
+     line; a genuinely long meta may still wrap, which is accepted
+     rather than shrinking the type below the floor. */
+  .cover-meta{font-size:9.5px;letter-spacing:.1em}
+  .book-spread .cover-meta{font-size:9.5px;letter-spacing:.1em}
+  .cb-meta{font-size:9.5px;letter-spacing:.1em}
+  .cb-stage{width:100%}
+  .cb-cover{padding-left:4%;padding-right:4%}
+  .cb-cover-bleed .cover-bleed-text{padding-left:14px;padding-right:14px}
+  .cover-bleed-text{padding-left:14px;padding-right:14px}
+  .book-page{padding-left:9px;padding-right:9px}
+  .book-board{padding-left:6px;padding-right:6px}
 }
 
 /* ---------- Admin app shell ---------- */

@@ -1022,6 +1022,10 @@ function buildAlbumView(album, chapters, photos, project, container, opts) {
     q("#page-count").textContent = pages.length + " pages";
     var ovBtn = q("#overview-btn");
     if (ovBtn) ovBtn.style.display = "none";
+    /* The page chrome (Previous / count / Next) belongs to the open
+       book only: while the book is closed it is not on the page. */
+    var navC = q("#book-nav");
+    if (navC) navC.style.display = "none";
     applySpineTitle(q(".cbook"));
     var stage = q(".cb-stage");
     if (stage) stage.addEventListener("click", function (e) { e.stopPropagation(); openBook(); });
@@ -1094,6 +1098,8 @@ function buildAlbumView(album, chapters, photos, project, container, opts) {
     q("#page-count").textContent = pages.length + " pages";
     var ovBtn = q("#overview-btn");
     if (ovBtn) ovBtn.style.display = "none";
+    var navB = q("#book-nav");
+    if (navB) navB.style.display = "none";
     var root = q(".cbook");
     applySpineTitle(root);
     /* Start from the open pose with transitions off, then release:
@@ -1162,8 +1168,15 @@ function buildAlbumView(album, chapters, photos, project, container, opts) {
           '<div class="cover-foot">Photography by Mr. William</div></div>';
       }
     } else if (pg.type === "writeup") {
+      /* The drop cap is a letterform ornament: it is set only when
+         the write-up opens with a letter. A write-up that opens with
+         a digit ("60th birthday…") renders its first paragraph
+         plainly — a giant numeral reads as a defect, not a design. */
       html = '<div class="page-inner writeup-page"><div class="kicker">The Story</div><h2>' + esc(album.title) + '</h2><div class="writeup-body">' +
-        album.write_up.split(/\n+/).filter(Boolean).map(function (para) { return '<p>' + esc(para) + '</p>'; }).join("") + '</div>' +
+        album.write_up.split(/\n+/).filter(Boolean).map(function (para, idx) {
+          var dc = idx === 0 && /^\s*\p{L}/u.test(para) ? ' class="dropcap"' : "";
+          return '<p' + dc + '>' + esc(para) + '</p>';
+        }).join("") + '</div>' +
         (cover ? '<div class="print-frame writeup-frame"><img src="' + esc(imgUrl(cover.external_url || "", 900)) + '" alt="" loading="lazy" decoding="async"></div>' : '') + '</div>';
     } else if (pg.type === "thanks") {
       html = '<div class="page-inner thankyou-page"><div class="kicker" style="letter-spacing:.3em;text-transform:uppercase;font-size:.72rem;color:var(--gold)">With thanks</div>' +
@@ -1311,6 +1324,9 @@ function buildAlbumView(album, chapters, photos, project, container, opts) {
     q("#page-count").textContent = countText();
     var ovBtn = q("#overview-btn");
     if (ovBtn && state.mode === "book") ovBtn.style.display = "";
+    /* The book is open: its page chrome returns. */
+    var navP = q("#book-nav");
+    if (navP) navP.style.display = "";
     wirePhotoActions();
     wirePageExtras();
     warmAround();
@@ -1613,6 +1629,20 @@ function buildAlbumView(album, chapters, photos, project, container, opts) {
 
   q("#copy-link-btn").addEventListener("click", function () { shareOrCopy(albumLink(album.album_code), this); });
   q("#overview-btn").addEventListener("click", function () { if (state.mode === "book" && state.opened) renderOverview(); });
+  /* The album's name has first claim on the top bar. In a narrow
+     frame (a phone, or the admin phone preview) the overview control
+     shortens to "Pages" and the bar's gaps tighten (see the ≤560px
+     rules in styles.css) so a readable stretch of the title always
+     survives instead of collapsing to an ellipsis stub. The frame
+     measured is this view's own container, so the preview's phone
+     width behaves exactly like a real phone. */
+  var ovLabelBtn = q("#overview-btn");
+  function fitOvLabel() {
+    if (!ovLabelBtn || !document.contains(container)) return;
+    ovLabelBtn.textContent = container.clientWidth > 0 && container.clientWidth <= 560 ? "Pages" : "All pages";
+  }
+  fitOvLabel();
+  window.addEventListener("resize", fitOvLabel);
   q("#prev-btn").addEventListener("click", function () { prevAction(); });
   q("#next-btn").addEventListener("click", function () {
     if (state.mode === "book" && !state.opened) { openBook(); return; }
