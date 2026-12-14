@@ -756,11 +756,15 @@ function buildAlbumView(album, chapters, photos, project, container, opts) {
      pure compositor work (transform only, see .flip-leaf). */
   var decodedSrcs = {};
   var decodePromises = {};
-  function decodeSrc(src) {
+  /* One probe of one URL: a fresh Image, fetched and fully decoded,
+     resolving the moment the bitmap is in hand. The 3s give-up is
+     shared by every consumer — one bad or hung image must never
+     wedge the book; the turn (or the swap) proceeds anyway and the
+     photo paints the moment it is ready (book photos carry no fade
+     — see styles.css). */
+  function freshDecode(src) {
     if (!src) return Promise.resolve();
-    if (decodedSrcs[src]) return Promise.resolve();
-    if (decodePromises[src]) return decodePromises[src];
-    var p = new Promise(function (resolve) {
+    return new Promise(function (resolve) {
       var im = new Image();
       var settled = false;
       function finish() {
@@ -769,9 +773,6 @@ function buildAlbumView(album, chapters, photos, project, container, opts) {
         decodedSrcs[src] = 1;
         resolve();
       }
-      /* One bad or hung image must never wedge the book: after 3s the
-         turn proceeds anyway and the photo paints the moment it is
-         ready (book photos carry no fade — see styles.css). */
       setTimeout(finish, 3000);
       im.src = src;
       if (im.decode) {
@@ -784,6 +785,12 @@ function buildAlbumView(album, chapters, photos, project, container, opts) {
         im.onerror = finish;
       }
     });
+  }
+  function decodeSrc(src) {
+    if (!src) return Promise.resolve();
+    if (decodedSrcs[src]) return Promise.resolve();
+    if (decodePromises[src]) return decodePromises[src];
+    var p = freshDecode(src);
     decodePromises[src] = p;
     return p;
   }
@@ -815,6 +822,51 @@ function buildAlbumView(album, chapters, photos, project, container, opts) {
     for (var i = lo; i <= hi; i++) decodePage(i);
   }
 
+  /* ----- the closed book's paint gate -----
+     The defect this replaces, seen first-hand on the live site: after
+     closing back to the closed book, its cover-photo area sat as a
+     blank beige rectangle (the print-frame hold colour) while its
+     images were still loading, and only painted on the next view.
+     Every closed-book build writes FRESH <img> elements, and a fresh
+     element whose URL is not already in the engine's hands — an
+     uncached width variant, a cold arrival — paints late no matter
+     how often the page has shown that photo before. So the closed
+     book is never shown until its images are proven in hand: the
+     gate probes each URL with a FRESH decode (bypassing the session
+     flags above, which say nothing about a URL variant this build
+     is about to request), and the currently painted view — the gate
+     screen, the open book — stays on screen while it waits. The
+     probe is a few ms when the bitmaps are cached, which is the
+     normal case; the shared 3s give-up caps the pathological one.
+     As a last line of defence the board's photo area also backs
+     onto the board colour itself (see .cb-tipon img in styles.css),
+     so even a sub-frame gap reads as the book, never as beige. */
+  function coverBoardSrc() {
+    return cover ? imgUrl(cover.external_url || "", isNarrowScreen() ? 900 : 1600) : "";
+  }
+  function closedBookSrcs() {
+    var out = [], seen = {};
+    function add(s) { if (s && !seen[s]) { seen[s] = 1; out.push(s); } }
+    add(coverBoardSrc());
+    viewIndices(0).forEach(function (i) { pageSrcs(pages[i]).forEach(add); });
+    return out;
+  }
+  function gateClosedBookPaint() {
+    return Promise.all(closedBookSrcs().map(freshDecode));
+  }
+  /* Show the closed book through the gate. A generation counter
+     keeps a stale gate (a mode switch, an opening, a close already
+     in flight) from landing a render after the fact. */
+  var closedGateGen = 0;
+  function showClosed() {
+    var gen = ++closedGateGen;
+    gateClosedBookPaint().then(function () {
+      if (gen !== closedGateGen) return;
+      if (state.mode !== "book" || state.opened || openingBook || closingBook) return;
+      renderClosed();
+    });
+  }
+
   /* ----- the closed book -----
      Book mode now begins with the album as a physical object: a closed
      hardcover at a slight angle (front board, spine, and the page block
@@ -840,11 +892,12 @@ function buildAlbumView(album, chapters, photos, project, container, opts) {
   }
 
   /* The front board's design: the cover page's visual language with
-     the interactive pieces left inside the book (no Open Album action,
-     no three-ways line — those live on the title page, like a real
-     book: jacket outside, title page inside). */
+     the interactive pieces left off it (the three-ways line lives on
+     the title page inside, like a real book: jacket outside, title
+     page inside; the board's own way in is the "Open the book"
+     action under the book, and the book itself is the tap target). */
   function coverBoardHtml() {
-    var src = cover ? imgUrl(cover.external_url || "", isNarrowScreen() ? 900 : 1600) : "";
+    var src = coverBoardSrc();
     var metaParts = [];
     if (project.event_type) metaParts.push(esc(project.event_type));
     if (project.event_date) metaParts.push(esc(fmtDate(project.event_date)));
@@ -988,7 +1041,7 @@ function buildAlbumView(album, chapters, photos, project, container, opts) {
     var bookRatio = aligned ? cbAlign.ratio : r;
     return '<div class="book cbook' + (single ? " cb-single" : "") + '"' + (rootStyle ? ' style="' + rootStyle + '"' : "") + '>' +
       '<div class="cb-stage"' + stageStyle + '>' +
-        '<div class="cb-shadow"></div>' +
+        '<div class="cb-shadow"><div class="cb-shadow-fx"></div></div>' +
         '<div class="cb-book" style="aspect-ratio:' + fmtRatio(bookRatio) + ";--tn:" + pages.length + ";--r:" + fmtRatio(r) + '">' +
           '<div class="cb-back"></div>' +
           '<div class="cb-spine"><span class="cb-spine-title">' + esc(album.title) + '</span></div>' +
@@ -1027,14 +1080,21 @@ function buildAlbumView(album, chapters, photos, project, container, opts) {
     var navC = q("#book-nav");
     if (navC) navC.style.display = "none";
     applySpineTitle(q(".cbook"));
+    wireClosedBook();
+    warmAround();
+  }
+  /* The closed book's two ways in: tapping the book itself, or the
+     quiet action under it. Factored out of renderClosed because the
+     close-back path now KEEPS the DOM that swung shut (see
+     finishCloseNow) and wires that same DOM up here. */
+  function wireClosedBook() {
     var stage = q(".cb-stage");
     if (stage) stage.addEventListener("click", function (e) { e.stopPropagation(); openBook(); });
     var ob = q("#open-book-btn");
     if (ob) ob.addEventListener("click", function (e) { e.stopPropagation(); openBook(); });
-    warmAround();
   }
   function renderBookSurface() {
-    if (state.opened) renderPage(); else renderClosed();
+    if (state.opened) renderPage(); else showClosed();
   }
   /* The swing is two transitions on two clocks: the hinge (850ms)
      and the book's own un-yaw (850ms after a 70ms delay). Finishing
@@ -1061,7 +1121,11 @@ function buildAlbumView(album, chapters, photos, project, container, opts) {
   function openBook() {
     if (state.opened || openingBook || closingBook || state.mode !== "book") return;
     openingBook = true;
-    decodeView(0).then(function () {
+    /* The swing's first frames are the board itself and the title
+       page it reveals: gate on both. decodeView(0) covers the title
+       page; the board's own photo URL is probed by name so the face
+       the eye is watching is decoded even if the two ever diverge. */
+    Promise.all([decodeView(0), freshDecode(coverBoardSrc())]).then(function () {
       if (!openingBook) return; /* finished instantly meanwhile */
       var root = q(".cbook");
       if (!root || reducedMotionNow()) { finishOpenNow(); return; }
@@ -1076,13 +1140,46 @@ function buildAlbumView(album, chapters, photos, project, container, opts) {
     state.opened = true;
     renderBookSurface();
   }
+  /* Closing back holds the painted open book until the closed
+     book's images are proven in hand (gateClosedBookPaint), then
+     swaps and swings shut. closeSwapped records whether the swap
+     happened, so finishCloseNow knows whether a closed DOM exists
+     to keep or the closed book still has to be shown. */
+  var closeGen = 0, closeSwapped = false;
   function closeBook() {
     if (!state.opened || openingBook || closingBook || state.mode !== "book") return;
-    if (reducedMotionNow()) { state.opened = false; renderClosed(); return; }
     closingBook = true;
+    closeSwapped = false;
+    var gen = ++closeGen;
+    gateClosedBookPaint().then(function () {
+      if (gen !== closeGen || !closingBook || !state.opened || state.mode !== "book") return;
+      /* Never swap the DOM out from under a leaf still in flight:
+         its finish() would render into the closed book. Leaf turns
+         are short; poll briefly, then proceed regardless. */
+      if (flipping || turnBusy) {
+        var tries = 0;
+        var iv = setInterval(function () {
+          tries++;
+          if (gen !== closeGen || !closingBook) { clearInterval(iv); return; }
+          if ((!flipping && !turnBusy) || tries > 12) { clearInterval(iv); swapToClosed(); }
+        }, 120);
+        return;
+      }
+      swapToClosed();
+    });
+  }
+  function swapToClosed() {
+    if (reducedMotionNow()) {
+      closingBook = false;
+      state.opened = false;
+      renderClosed();
+      return;
+    }
     /* Measure the live spread before replacing it, so the closed
        book's open pose starts exactly where the spread sits (the
-       same alignment the opening lands on, run in reverse). */
+       same alignment the opening lands on, run in reverse). The
+       measurement happens now, after the paint gate, so it reads
+       the layout the reader is actually looking at. */
     var liveTarget = null;
     if (spreadActive()) {
       var body0 = q("#album-body");
@@ -1094,6 +1191,7 @@ function buildAlbumView(album, chapters, photos, project, container, opts) {
       }
     }
     q("#album-body").innerHTML = closedHtml();
+    closeSwapped = true;
     if (liveTarget) refineClosedAlign(liveTarget);
     q("#page-count").textContent = pages.length + " pages";
     var ovBtn = q("#overview-btn");
@@ -1101,6 +1199,7 @@ function buildAlbumView(album, chapters, photos, project, container, opts) {
     var navB = q("#book-nav");
     if (navB) navB.style.display = "none";
     var root = q(".cbook");
+    root.classList.add("cb-closing");
     applySpineTitle(root);
     /* Start from the open pose with transitions off, then release:
        the same choreography as opening, run backwards. */
@@ -1117,9 +1216,41 @@ function buildAlbumView(album, chapters, photos, project, container, opts) {
   function finishCloseNow() {
     if (closeTimer) { clearTimeout(closeTimer); closeTimer = null; }
     if (!closingBook) return;
+    closeGen++; /* a paint gate still in flight must not land */
     closingBook = false;
     state.opened = false;
-    renderClosed();
+    state.overview = false;
+    lastSpreadState = spreadActive();
+    var root = q(".cbook");
+    if (root) {
+      root.classList.remove("cb-closing");
+      /* If the settle caught the book still frozen in its open pose
+         (a mode switch inside the release frames), releasing the
+         pose lets the swing play out to rest on its own clock. */
+      root.classList.remove("cb-openpose");
+    }
+    if (closeSwapped) {
+      /* The DOM that swung shut IS the resting closed book, and its
+         images were probe-decoded before the swap, so it is fully
+         painted. The old finish rebuilt it through renderClosed —
+         throwing those painted <img> elements away for fresh ones
+         that could sit beige until the next view forced a paint.
+         Keep the DOM; just wire it up and re-hide the open book's
+         chrome (a mode switch may have re-shown it meanwhile). */
+      closeSwapped = false;
+      var ovBtn = q("#overview-btn");
+      if (ovBtn) ovBtn.style.display = "none";
+      var navB = q("#book-nav");
+      if (navB) navB.style.display = "none";
+      q("#page-count").textContent = pages.length + " pages";
+      wireClosedBook();
+      warmAround();
+    } else {
+      /* Settled before the swap (a mode switch during the paint
+         gate's hold): no closed DOM exists yet — show it through
+         the gate like any other arrival. */
+      showClosed();
+    }
   }
   /* Previous, from anywhere it is invoked: at the very start of the
      book (the first spread, or the endpaper on a phone) it closes
@@ -1154,7 +1285,6 @@ function buildAlbumView(album, chapters, photos, project, container, opts) {
           '<h1>' + esc(album.title) + '</h1>' +
           (metaParts.length ? '<div class="cover-meta">' + metaParts.join(' &nbsp;·&nbsp; ') + '</div>' : '') +
           '<div class="gold-rule"></div>' +
-          '<button class="text-action" id="open-album-btn" type="button">Open Album</button>' +
           waysHtml +
           '<div class="cover-foot">Photography by Mr. William</div></div></div>';
       } else {
@@ -1163,7 +1293,6 @@ function buildAlbumView(album, chapters, photos, project, container, opts) {
           '<h1>' + esc(album.title) + '</h1>' +
           (metaParts.length ? '<div class="cover-meta">' + metaParts.join(' &nbsp;·&nbsp; ') + '</div>' : '') +
           '<div class="gold-rule"></div>' +
-          '<button class="text-action" id="open-album-btn" type="button">Open Album</button>' +
           waysHtml +
           '<div class="cover-foot">Photography by Mr. William</div></div>';
       }
@@ -1333,8 +1462,12 @@ function buildAlbumView(album, chapters, photos, project, container, opts) {
   }
 
   function wirePageExtras() {
-    var openBtn = q("#open-album-btn");
-    if (openBtn) openBtn.addEventListener("click", function () { turnTo(nextTarget(), "next"); });
+    /* There is no Open Album action to wire: it was a leftover from
+       before the closed-book arrival, when the title page was the
+       album's front door. The book is already open by the time this
+       page is read — "Open the book" on the closed cover is the one
+       opening action, and the three-ways line below remains the
+       title page's way onward. */
     var dlAll = q("#download-all-btn");
     if (dlAll) dlAll.addEventListener("click", function () { downloadAll(photos, isPreview ? null : album.id); });
     var noteForm = q("#note-form");

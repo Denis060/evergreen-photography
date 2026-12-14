@@ -129,7 +129,7 @@ body.immersive .admin-side{top:0;height:100vh;height:100dvh}
 /* Cover: the album title page, exactly as the approved mockup */
 .cover{max-width:860px;margin:0 auto;text-align:center;padding:34px 6px calc(28px + env(safe-area-inset-bottom))}
 .cover-kicker{font-size:11px;letter-spacing:.34em;text-transform:uppercase;color:var(--gold-deep);margin-bottom:22px}
-.cover-frame img{height:54vh;object-fit:cover}
+.cover-frame img{height:54dvh;object-fit:cover}
 .cover h1{font-family:var(--serif);font-weight:600;font-size:clamp(2.4rem,7vw,3.4rem);color:var(--heading);margin-top:26px;line-height:1.05}
 .cover-meta{margin-top:10px;font-size:12px;letter-spacing:.22em;text-transform:uppercase;color:var(--meta)}
 .gold-rule{width:44px;height:1px;background:var(--gold);margin:20px auto}
@@ -221,8 +221,15 @@ body.immersive .admin-side{top:0;height:100vh;height:100dvh}
 .cbook.cb-single.cb-openpose .cb-book{transform:rotateY(0deg);transition:none}
 /* Two-part floor shadow: a tight contact shadow hugging the footprint
    and a softer cast shadow falling away from the top-left key. It
-   morphs toward the wider, shallower open footprint as the book opens. */
-.cb-shadow{position:absolute;left:-6%;right:-6%;bottom:-26px;height:70px;pointer-events:none;filter:blur(5px);transform:translate(1.5%,4px);transition:transform .85s cubic-bezier(.22,.8,.24,1) .07s,opacity .85s cubic-bezier(.22,.8,.24,1) .07s;background:radial-gradient(ellipse 46% 62% at 50% 50%,rgba(23,19,10,.42),rgba(23,19,10,0) 70%),radial-gradient(ellipse 72% 92% at 57% 44%,rgba(23,19,10,.20),rgba(23,19,10,0) 72%)}
+   morphs toward the wider, shallower open footprint as the book opens.
+   The blur lives on the static .cb-shadow-fx child, never on the
+   animated wrapper: a filter on the element whose transform is
+   animating forces a full repaint of the blurred area every frame
+   (iOS Safari most of all — a prime flicker suspect), while a filter
+   on a still child is rasterised once and composited as the wrapper
+   moves. */
+.cb-shadow{position:absolute;left:-6%;right:-6%;bottom:-26px;height:70px;pointer-events:none;transform:translate(1.5%,4px);transition:transform .85s cubic-bezier(.22,.8,.24,1) .07s,opacity .85s cubic-bezier(.22,.8,.24,1) .07s}
+.cb-shadow-fx{position:absolute;inset:0;filter:blur(5px);background:radial-gradient(ellipse 46% 62% at 50% 50%,rgba(23,19,10,.42),rgba(23,19,10,0) 70%),radial-gradient(ellipse 72% 92% at 57% 44%,rgba(23,19,10,.20),rgba(23,19,10,0) 72%)}
 .cbook.opening .cb-shadow,.cbook.cb-openpose .cb-shadow{transform:translate(26%,6px) scaleX(1.55);opacity:.8}
 .cbook.cb-openpose .cb-shadow{transition:none}
 /* Back board: the case's far half, a touch darker under the light. */
@@ -255,7 +262,25 @@ body.immersive .admin-side{top:0;height:100vh;height:100dvh}
 .cb-hinge{position:absolute;inset:0;transform-style:preserve-3d;transform:translateZ(var(--t)) rotateY(0deg);transform-origin:var(--groove-x) 50%;transition:transform .85s cubic-bezier(.22,.8,.24,1)}
 .cbook.opening .cb-hinge{transform:translateZ(var(--t)) rotateY(-180deg)}
 .cbook.cb-openpose .cb-hinge{transform:translateZ(var(--t)) rotateY(-180deg);transition:none}
-.cb-front{position:absolute;inset:0;border-radius:3px 7px 7px 3px;overflow:hidden;background-color:var(--board);background-image:repeating-linear-gradient(0deg,rgba(255,255,255,.018) 0,rgba(255,255,255,.018) 2px,transparent 2px,transparent 4px),repeating-linear-gradient(90deg,rgba(0,0,0,.022) 0,rgba(0,0,0,.022) 2px,transparent 2px,transparent 4px);backface-visibility:hidden;-webkit-backface-visibility:hidden}
+.cb-front{position:absolute;inset:0;border-radius:3px 7px 7px 3px;overflow:hidden;background-color:var(--board);background-image:repeating-linear-gradient(0deg,rgba(255,255,255,.018) 0,rgba(255,255,255,.018) 2px,transparent 2px,transparent 4px),repeating-linear-gradient(90deg,rgba(0,0,0,.022) 0,rgba(0,0,0,.022) 2px,transparent 2px,transparent 4px);backface-visibility:hidden;-webkit-backface-visibility:hidden;transform:translateZ(0)}
+/* Swing-time layer promotion (iOS Safari hardening): while a swing
+   is in flight the yawing book, the hinge and the morphing shadow
+   wrapper are promoted to their own compositor layers, so the
+   engine transforms ready bitmaps instead of repainting faces
+   mid-turn — the repaint flash this guards against is the flicker
+   reported on iPhone that Chromium never reproduced. The promotion
+   exists only for the swing's duration (opening / cb-closing), so
+   the resting book pays no standing memory cost. */
+.cbook.opening .cb-book,.cbook.opening .cb-hinge,.cbook.opening .cb-shadow,
+.cbook.cb-closing .cb-book,.cbook.cb-closing .cb-hinge,.cbook.cb-closing .cb-shadow{will-change:transform}
+/* The board's photo area backs onto the board colour itself, not
+   the print-frame hold beige (.print-frame img): if a fresh <img>
+   ever does paint a frame late, the gap reads as the book's own
+   green slot inside its white print border, never as a blank beige
+   rectangle. The paint gate (app.js gateClosedBookPaint) is what
+   keeps the gap from opening at all; this is the belt to its
+   braces, for the framed print and the full-bleed board alike. */
+.cb-front .cb-tipon img,.cb-front .cover-bleed-img{background:var(--board)}
 .cb-inside{position:absolute;inset:0;border-radius:3px 7px 7px 3px;overflow:hidden;background-color:var(--board);background-image:repeating-linear-gradient(0deg,rgba(255,255,255,.018) 0,rgba(255,255,255,.018) 2px,transparent 2px,transparent 4px),repeating-linear-gradient(90deg,rgba(0,0,0,.022) 0,rgba(0,0,0,.022) 2px,transparent 2px,transparent 4px);transform:rotateY(180deg) translateZ(var(--boardt));backface-visibility:hidden;-webkit-backface-visibility:hidden}
 .cb-pastedown{position:absolute;inset:5.5% 6% 5.5% 4.5%;background:var(--surface-2);box-shadow:inset 4px 0 8px rgba(20,26,18,.20),inset 0 0 0 1px rgba(20,26,18,.06)}
 /* Light on the board, over every cover style: a faint diagonal sheen
@@ -308,7 +333,7 @@ body.immersive .admin-side{top:0;height:100vh;height:100dvh}
 /* Inside a spread each page is half the width: layouts breathe smaller */
 .book-spread .page-inner{max-width:none}
 .book-spread .cover{max-width:none;padding:10px 0 4px}
-.book-spread .cover-frame img{height:32vh}
+.book-spread .cover-frame img{height:32dvh}
 .book-spread .cover h1{font-size:1.95rem;margin-top:16px}
 .book-spread .cover-meta{font-size:11px}
 .book-spread .cover-foot{margin-top:20px}
@@ -320,17 +345,17 @@ body.immersive .admin-side{top:0;height:100vh;height:100dvh}
 .book-spread .thankyou-page .note-text{font-size:1.12rem}
 .book-spread .chapter-head{padding:14px 0 8px}
 .book-spread .chapter-head h2{font-size:1.55rem}
-.book-spread .layout-hero .print-frame img{height:46vh}
+.book-spread .layout-hero .print-frame img{height:46dvh}
 .book-spread .layout-pair{grid-template-columns:1fr;gap:10px}
-.book-spread .layout-pair .print-frame img{height:25vh}
+.book-spread .layout-pair .print-frame img{height:25dvh}
 .book-spread .layout-collage{gap:9px}
-.book-spread .layout-collage img{height:19vh}
-.book-spread .layout-collage .tile:first-child img{height:25vh}
+.book-spread .layout-collage img{height:19dvh}
+.book-spread .layout-collage .tile:first-child img{height:25dvh}
 .book-spread .bl{gap:9px}
 .book-spread .bl-full-portrait{max-width:250px}
 .book-spread .bl-pair-landscape{max-width:none}
-.book-spread .bl-pair-landscape .print-frame img{max-height:21vh}
-.book-spread .bl-trio{--trio-h:48vh}
+.book-spread .bl-pair-landscape .print-frame img{max-height:21dvh}
+.book-spread .bl-trio{--trio-h:48dvh}
 .book-spread figcaption{font-size:.9rem}
 /* One-time hint on the first book visit */
 .book-hint{margin:18px auto 0;text-align:center;font-size:11px;letter-spacing:.24em;text-transform:uppercase;color:var(--meta);animation:hintIn 1.2s ease}
@@ -415,11 +440,11 @@ body.immersive .admin-side{top:0;height:100vh;height:100dvh}
 .chapter-head .rule{width:44px;height:1px;background:var(--gold);margin:0 auto 16px}
 .chapter-head h2{font-size:2rem;color:var(--heading)}
 .chapter-head p{color:var(--meta);font-size:.78rem;letter-spacing:.22em;text-transform:uppercase;margin:8px 0 0}
-.layout-hero .print-frame img{height:min(72vh,640px);object-fit:cover}
+.layout-hero .print-frame img{height:min(72dvh,640px);object-fit:cover}
 .layout-pair{display:grid;grid-template-columns:1fr 1fr;gap:12px;align-items:stretch}
 .layout-pair figure.photo{height:100%}
 .layout-pair .print-frame{flex:1}
-.layout-pair .print-frame img{height:52vh;object-fit:cover}
+.layout-pair .print-frame img{height:52dvh;object-fit:cover}
 .layout-collage{display:grid;grid-template-columns:repeat(2,1fr);gap:12px;align-items:stretch}
 .layout-collage figure.photo{height:100%}
 .layout-collage .print-frame{flex:1}
@@ -435,12 +460,12 @@ body.immersive .admin-side{top:0;height:100vh;height:100dvh}
 .bl-pair-portrait{grid-template-columns:1fr 1fr}
 .bl-pair-portrait .print-frame img{aspect-ratio:3/4;object-fit:cover}
 .bl-pair-landscape{grid-template-columns:1fr;max-width:840px;margin:0 auto;width:100%}
-.bl-pair-landscape .print-frame img{aspect-ratio:3/2;object-fit:cover;max-height:38vh}
+.bl-pair-landscape .print-frame img{aspect-ratio:3/2;object-fit:cover;max-height:38dvh}
 .bl-hero-mix{grid-template-columns:1fr 1fr}
 .bl-hero-mix .slot-0{grid-column:span 2}
 .bl-hero-mix .slot-0 .print-frame img{aspect-ratio:3/2;object-fit:cover}
 .bl-hero-mix .slot-1 .print-frame img,.bl-hero-mix .slot-2 .print-frame img{aspect-ratio:4/3;object-fit:cover}
-.bl-trio{grid-template-columns:1fr 1fr;grid-template-rows:1fr 1fr;--trio-h:min(68vh,640px);height:var(--trio-h)}
+.bl-trio{grid-template-columns:1fr 1fr;grid-template-rows:1fr 1fr;--trio-h:min(68dvh,640px);height:var(--trio-h)}
 .bl-trio .slot-0{grid-row:1/3}
 .bl-trio .slot-0 .print-frame img{height:calc(var(--trio-h) - 58px);object-fit:cover}
 .bl-trio .slot-1 .print-frame img,.bl-trio .slot-2 .print-frame img{height:calc((var(--trio-h) - 12px)/2 - 58px);object-fit:cover}
@@ -466,8 +491,8 @@ body.immersive .admin-side{top:0;height:100vh;height:100dvh}
    admin's exact adjust; the Grid and lightbox are untouched. */
 .book .layout-hero .print-frame img,.book .layout-pair .print-frame img,.book .layout-collage .print-frame img{object-position:50% 30%}
 .layout-collage .tile:first-child{grid-column:span 2}
-.layout-collage img{height:38vh;object-fit:cover}
-.layout-collage .tile:first-child img{height:46vh}
+.layout-collage img{height:38dvh;object-fit:cover}
+.layout-collage .tile:first-child img{height:46dvh}
 figure.photo{margin:0;position:relative;display:flex;flex-direction:column}
 figure.photo img{cursor:zoom-in}
 figcaption{display:flex;align-items:center;justify-content:center;gap:8px;padding:10px 2px 0;color:var(--meta);font-family:var(--serif);font-style:italic;font-size:1.02rem;text-align:center}
@@ -561,16 +586,16 @@ table.admin-table td{border-bottom:1px solid var(--paper-line);padding:10px 6px;
 .check-field input{width:auto}
 
 @media (max-width:640px){
-  .layout-pair .print-frame img{height:34vh}
-  .layout-collage img{height:26vh}
-  .layout-collage .tile:first-child img{height:34vh}
+  .layout-pair .print-frame img{height:34dvh}
+  .layout-collage img{height:26dvh}
+  .layout-collage .tile:first-child img{height:34dvh}
   .bl{gap:9px}
   .bl-full-portrait{max-width:300px}
-  .bl-trio{--trio-h:56vh}
+  .bl-trio{--trio-h:56dvh}
   .bd-picker-grid{grid-template-columns:repeat(3,1fr)}
   .bd-page-actions{margin-left:0}
   .cover{padding-top:26px}
-  .cover-frame img{height:52vh}
+  .cover-frame img{height:52dvh}
   .code-row{flex-direction:column}
   .code-row .btn{width:100%}
   .grid-2{grid-template-columns:1fr}
