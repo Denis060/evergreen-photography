@@ -616,7 +616,7 @@ function buildAlbumView(album, chapters, photos, project, container, opts) {
   }
   pages.push({ type: "thanks" });
 
-  var state = { page: 0, mode: "book", faved: {}, overview: false };
+  var state = { page: 0, mode: "book", faved: {}, overview: false, opened: false };
 
   /* opts.noDl renders the figure view-only (Book mode: favourites stay,
      downloads go). opts.adjust applies the admin's saved crop transform. */
@@ -774,6 +774,173 @@ function buildAlbumView(album, chapters, photos, project, container, opts) {
     for (var i = lo; i <= hi; i++) decodePage(i);
   }
 
+  /* ----- the closed book -----
+     Book mode now begins with the album as a physical object: a closed
+     hardcover at a slight angle (front board, spine, and the page block
+     sunk between the boards), its thickness computed from the page
+     count. Opening swings the front board around its hinge while the
+     book un-yaws and recentres into the first spread; the resting open
+     book is the same DOM as always — the closed stage is only the
+     arrival and the way back. Previous on the first spread closes it
+     again. The swing obeys the decode gate: the first spread is fully
+     decoded before the board may move, and nothing inside the book
+     ever fades. */
+  var openingBook = false, closingBook = false, openTimer = null, closeTimer = null;
+  function reducedMotionNow() {
+    try { return !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches); } catch (e) { return false; }
+  }
+  /* Closed thickness as a fraction of cover height, from the layflat
+     calibration T(in) ≈ 0.23 + 0.0196 × pageCount over a 10in trim. */
+  function bookThickFrac() { return (0.23 + 0.0196 * pages.length) / 10; }
+  function bookThickPx(stageW) {
+    var h = stageW / bookPageRatio(album);
+    var t = h * bookThickFrac();
+    return Math.max(14, Math.min(t, h * 0.15));
+  }
+
+  /* The front board's design: the cover page's visual language with
+     the interactive pieces left inside the book (no Open Album action,
+     no three-ways line — those live on the title page, like a real
+     book: jacket outside, title page inside). */
+  function coverBoardHtml() {
+    var src = cover ? imgUrl(cover.external_url || "", isNarrowScreen() ? 900 : 1600) : "";
+    var metaParts = [];
+    if (project.event_type) metaParts.push(esc(project.event_type));
+    if (project.event_date) metaParts.push(esc(fmtDate(project.event_date)));
+    if (project.location) metaParts.push(esc(project.location));
+    var meta = metaParts.length ? '<div class="cb-meta">' + metaParts.join(' &nbsp;·&nbsp; ') + '</div>' : "";
+    if (coverStyle === "bleed" && cover) {
+      return '<div class="cb-cover cb-cover-bleed"><img class="cover-bleed-img" src="' + esc(src) + '" alt="" fetchpriority="high" decoding="async">' +
+        '<div class="cover-bleed-shade"></div>' +
+        '<div class="cover-bleed-text"><div class="cover-kicker">Evergreen Photography</div>' +
+        '<h1>' + esc(album.title) + '</h1>' + meta +
+        '<div class="gold-rule"></div><div class="cover-foot">Photography by Mr. William</div></div></div>';
+    }
+    return '<div class="cb-cover' + (coverStyle === "classic" ? " cb-cover-classic" : "") + '">' +
+      '<div class="cover-kicker">Evergreen Photography</div>' +
+      (cover ? '<div class="print-frame cb-tipon"><img src="' + esc(src) + '" alt="" fetchpriority="high" decoding="async"></div>' : "") +
+      '<h1>' + esc(album.title) + '</h1>' + meta +
+      '<div class="gold-rule"></div>' +
+      '<div class="cb-foot">Photography by Mr. William</div></div>';
+  }
+
+  /* The closed book as a 3D object. Faces (see styles.css .cb-*):
+     back board at z=0, spine down the left, the page block (fore-edge
+     and head faces plus the title page on top) sunk between the boards
+     by the squares, and the front board on a hinge at z=thickness.
+     --tn (page count) and --r (page ratio) feed the CSS thickness
+     formula; lengths resolve in container units against .cb-stage. */
+  function closedHtml() {
+    var r = bookPageRatio(album);
+    var single = !bookSpread();
+    return '<div class="book cbook' + (single ? " cb-single" : "") + '">' +
+      '<div class="cb-stage">' +
+        '<div class="cb-shadow"></div>' +
+        '<div class="cb-book" style="aspect-ratio:' + fmtRatio(r) + ";--tn:" + pages.length + ";--r:" + fmtRatio(r) + '">' +
+          '<div class="cb-back"></div>' +
+          '<div class="cb-spine"><span class="cb-spine-title">' + esc(album.title) + '</span></div>' +
+          '<div class="cb-blockfore"></div>' +
+          '<div class="cb-blockhead"></div>' +
+          '<div class="cb-toppage">' + pageSlot(0, "right") + '</div>' +
+          '<div class="cb-hinge">' +
+            '<div class="cb-inside"><div class="cb-pastedown"></div></div>' +
+            '<div class="cb-front">' + coverBoardHtml() + '<div class="cb-boardfx"></div></div>' +
+          '</div>' +
+        '</div>' +
+      '</div>' +
+      '<div class="cb-openrow"><button type="button" class="text-action" id="open-book-btn">Open the book</button></div>' +
+    '</div>';
+  }
+  /* A spine only carries the title when it is thick enough to read. */
+  function applySpineTitle(root) {
+    if (!root) return;
+    var bookEl = root.querySelector(".cb-book");
+    if (bookEl && bookEl.clientWidth && bookThickPx(bookEl.clientWidth) >= 22) root.classList.add("cb-spinetitle");
+  }
+  function renderClosed() {
+    state.overview = false;
+    lastSpreadState = spreadActive();
+    q("#album-body").innerHTML = closedHtml();
+    q("#page-count").textContent = pages.length + " pages";
+    var ovBtn = q("#overview-btn");
+    if (ovBtn) ovBtn.style.display = "none";
+    applySpineTitle(q(".cbook"));
+    var stage = q(".cb-stage");
+    if (stage) stage.addEventListener("click", function (e) { e.stopPropagation(); openBook(); });
+    var ob = q("#open-book-btn");
+    if (ob) ob.addEventListener("click", function (e) { e.stopPropagation(); openBook(); });
+    warmAround();
+  }
+  function renderBookSurface() {
+    if (state.opened) renderPage(); else renderClosed();
+  }
+  function openBook() {
+    if (state.opened || openingBook || closingBook || state.mode !== "book") return;
+    openingBook = true;
+    decodeView(0).then(function () {
+      if (!openingBook) return; /* finished instantly meanwhile */
+      var root = q(".cbook");
+      if (!root || reducedMotionNow()) { finishOpenNow(); return; }
+      root.classList.add("opening");
+      openTimer = setTimeout(finishOpenNow, 1050);
+      var hinge = q(".cb-hinge");
+      if (hinge) hinge.addEventListener("transitionend", function h(e) {
+        if (e.propertyName !== "transform") return;
+        hinge.removeEventListener("transitionend", h);
+        finishOpenNow();
+      });
+    });
+  }
+  function finishOpenNow() {
+    if (openTimer) { clearTimeout(openTimer); openTimer = null; }
+    if (!openingBook && state.opened) return;
+    openingBook = false;
+    state.opened = true;
+    renderBookSurface();
+  }
+  function closeBook() {
+    if (!state.opened || openingBook || closingBook || state.mode !== "book") return;
+    if (reducedMotionNow()) { state.opened = false; renderClosed(); return; }
+    closingBook = true;
+    q("#album-body").innerHTML = closedHtml();
+    q("#page-count").textContent = pages.length + " pages";
+    var ovBtn = q("#overview-btn");
+    if (ovBtn) ovBtn.style.display = "none";
+    var root = q(".cbook");
+    applySpineTitle(root);
+    /* Start from the open pose with transitions off, then release:
+       the same choreography as opening, run backwards. */
+    root.classList.add("cb-openpose");
+    void root.offsetWidth;
+    requestAnimationFrame(function () {
+      requestAnimationFrame(function () {
+        if (!closingBook) return;
+        root.classList.remove("cb-openpose");
+        closeTimer = setTimeout(finishCloseNow, 1050);
+        var hinge = q(".cb-hinge");
+        if (hinge) hinge.addEventListener("transitionend", function h(e) {
+          if (e.propertyName !== "transform") return;
+          hinge.removeEventListener("transitionend", h);
+          finishCloseNow();
+        });
+      });
+    });
+  }
+  function finishCloseNow() {
+    if (closeTimer) { clearTimeout(closeTimer); closeTimer = null; }
+    if (!closingBook) return;
+    closingBook = false;
+    state.opened = false;
+    renderClosed();
+  }
+  /* Previous, from anywhere it is invoked: on the first spread it
+     closes the book instead of turning. */
+  function prevAction() {
+    if (state.mode !== "book" || !state.opened) return;
+    if (state.page === 0 && prevTarget() === null) { closeBook(); return; }
+    turnTo(prevTarget(), "prev");
+  }
+
   function pageHtml(i) {
     var pg = pages[i];
     var html = "";
@@ -895,6 +1062,28 @@ function buildAlbumView(album, chapters, photos, project, container, opts) {
     var r = bookPageRatio(album);
     return '<div class="book-single" style="aspect-ratio:' + fmtRatio(r) + '">' + pageSlot(i, "single") + "</div>";
   }
+  /* Fore-edge stacks for the open book, from the same page-count
+     thickness as the closed book: the left stack is the pages already
+     turned, the right stack the pages remaining, and the bottom strip
+     the whole block. Returned as CSS vars on the .book root. */
+  function stackVars() {
+    var n = pages.length;
+    var bw = 0;
+    try { bw = container.clientWidth || 0; } catch (e) {}
+    if (!bw) bw = 1000;
+    bw = Math.min(bw, 1080);
+    var pw = spreadActive() ? (bw - 40) / 2 : (bw - 40);
+    var ph = pw / bookPageRatio(album);
+    var t = ph * bookThickFrac();
+    t = Math.max(10, Math.min(t, ph * 0.15));
+    var edge = Math.max(4, Math.min(14, t * 0.4));
+    var start = spreadActive() ? spreadStartFor(state.page) : state.page;
+    var sp = spreadActive() ? spreadOf(start) : null;
+    var endIdx = sp ? (sp.right != null ? sp.right : start) : state.page;
+    var denom = Math.max(1, n - 1);
+    var l = edge * (start / denom), r = edge * ((n - 1 - endIdx) / denom);
+    return "--etl:" + l.toFixed(1) + "px;--etr:" + r.toFixed(1) + "px;--etb:" + edge.toFixed(1) + "px";
+  }
   function bookHtml() {
     var inner;
     if (spreadActive()) {
@@ -902,7 +1091,7 @@ function buildAlbumView(album, chapters, photos, project, container, opts) {
     } else {
       inner = singleDivHtml(state.page);
     }
-    return '<div class="book"><div class="book-board"><div class="book-pages">' + inner + "</div></div>" + hintHtml() + "</div>";
+    return '<div class="book" style="' + stackVars() + '"><div class="book-board"><div class="book-pages"><div class="stack-l"></div>' + inner + "</div></div>" + hintHtml() + "</div>";
   }
 
   function renderPage() {
@@ -910,6 +1099,8 @@ function buildAlbumView(album, chapters, photos, project, container, opts) {
     lastSpreadState = spreadActive();
     q("#album-body").innerHTML = bookHtml();
     q("#page-count").textContent = countText();
+    var ovBtn = q("#overview-btn");
+    if (ovBtn && state.mode === "book") ovBtn.style.display = "";
     wirePhotoActions();
     wirePageExtras();
     warmAround();
@@ -1040,6 +1231,8 @@ function buildAlbumView(album, chapters, photos, project, container, opts) {
   var pendingTurn = null;
   function turnTo(target, dir) {
     if (target == null) return;
+    /* A closed (or mid-swing) book does not turn pages. */
+    if (state.mode === "book" && (!state.opened || openingBook || closingBook)) return;
     dismissHint();
     if (target === state.page) {
       pendingTurn = null;
@@ -1147,6 +1340,7 @@ function buildAlbumView(album, chapters, photos, project, container, opts) {
     });
   }
   function jumpToPage(target) {
+    if (!state.opened) return;
     if (target == null || target < 0 || target >= pages.length) return;
     state.overview = false;
     if (target === state.page) { renderPage(); return; }
@@ -1181,6 +1375,9 @@ function buildAlbumView(album, chapters, photos, project, container, opts) {
   }
 
   function setMode(mode) {
+    /* A mode switch mid-swing settles the swing instantly first. */
+    if (openingBook) finishOpenNow();
+    if (closingBook) finishCloseNow();
     state.mode = mode;
     state.overview = false;
     Array.prototype.forEach.call(qa(".mode-switch button"), function (b) {
@@ -1189,9 +1386,9 @@ function buildAlbumView(album, chapters, photos, project, container, opts) {
     var ovBtn = q("#overview-btn");
     if (ovBtn) ovBtn.style.display = mode === "book" ? "" : "none";
     var nav = q("#book-nav");
-    if (mode === "book") { nav.style.display = ""; renderPage(); }
+    if (mode === "book") { nav.style.display = ""; renderBookSurface(); }
     else if (mode === "grid") { nav.style.display = "none"; renderGrid(); }
-    else if (mode === "story") { nav.style.display = ""; renderPage(); openStory(photos); }
+    else if (mode === "story") { nav.style.display = ""; renderBookSurface(); openStory(photos); }
   }
 
   container.innerHTML =
@@ -1205,9 +1402,12 @@ function buildAlbumView(album, chapters, photos, project, container, opts) {
     '<span class="page-count" id="page-count"></span><button class="page-btn" id="next-btn" type="button">Next</button></div>';
 
   q("#copy-link-btn").addEventListener("click", function () { shareOrCopy(albumLink(album.album_code), this); });
-  q("#overview-btn").addEventListener("click", function () { if (state.mode === "book") renderOverview(); });
-  q("#prev-btn").addEventListener("click", function () { turnTo(prevTarget(), "prev"); });
-  q("#next-btn").addEventListener("click", function () { turnTo(nextTarget(), "next"); });
+  q("#overview-btn").addEventListener("click", function () { if (state.mode === "book" && state.opened) renderOverview(); });
+  q("#prev-btn").addEventListener("click", function () { prevAction(); });
+  q("#next-btn").addEventListener("click", function () {
+    if (state.mode === "book" && !state.opened) { openBook(); return; }
+    turnTo(nextTarget(), "next");
+  });
   // Tapping the right half of the book turns forward, the left half back.
   // Interactive elements (photos, buttons, the note form) keep their own job.
   q("#album-body").addEventListener("click", function (e) {
@@ -1218,7 +1418,7 @@ function buildAlbumView(album, chapters, photos, project, container, opts) {
     var r = book.getBoundingClientRect();
     if (!r.width) return;
     if ((e.clientX - r.left) / r.width > 0.5) turnTo(nextTarget(), "next");
-    else turnTo(prevTarget(), "prev");
+    else prevAction();
   });
   // If the screen crosses the spread breakpoint (rotation, preview width
   // switch), re-render so the book shows the right number of pages.
@@ -1227,7 +1427,7 @@ function buildAlbumView(album, chapters, photos, project, container, opts) {
     if (state.mode !== "book" || !document.contains(container)) return;
     clearTimeout(resizeTimer);
     resizeTimer = setTimeout(function () {
-      if (state.mode === "book" && spreadActive() !== lastSpreadState) renderPage();
+      if (state.mode === "book" && spreadActive() !== lastSpreadState) renderBookSurface();
     }, 180);
   });
   // Swipe left/right turns book pages (buttons still work; grid mode has no paging).
@@ -1244,14 +1444,15 @@ function buildAlbumView(album, chapters, photos, project, container, opts) {
       var t = e.changedTouches && e.changedTouches[0]; if (!t) return;
       var dx = t.clientX - sx, dy = t.clientY - sy;
       if (Math.abs(dx) < 48 || Math.abs(dx) < Math.abs(dy) * 1.4) return;
+      if (!state.opened) { if (dx < 0) openBook(); return; }
       if (dx < 0) turnTo(nextTarget(), "next");
-      else if (dx > 0) turnTo(prevTarget(), "prev");
+      else if (dx > 0) prevAction();
     }, { passive: true });
   })();
   Array.prototype.forEach.call(qa(".mode-switch button"), function (b) {
     b.addEventListener("click", function () { setMode(b.getAttribute("data-mode")); });
   });
-  renderPage();
+  renderBookSurface();
 }
 
 function downloadAll(photos, albumId) {

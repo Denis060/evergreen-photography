@@ -143,13 +143,19 @@ body.immersive .admin-side{top:0;height:100vh;height:100dvh}
    bottom, a shaded spine down the middle of a spread, and printed page
    numbers at the outer corners — the feel of holding the album itself. */
 .book{position:relative;max-width:1080px;margin:10px auto 0}
-.book-board{background:var(--board);background-image:repeating-linear-gradient(0deg,rgba(255,255,255,.018) 0,rgba(255,255,255,.018) 2px,transparent 2px,transparent 4px);padding:12px 14px 20px;border-radius:5px 12px 12px 5px;box-shadow:0 24px 50px rgba(28,26,23,.30),0 4px 14px rgba(28,26,23,.22)}
-.book-pages{position:relative;background:var(--paper)}
-.book-pages::before{content:"";position:absolute;left:5px;right:5px;bottom:-4px;height:4px;background:repeating-linear-gradient(to right,var(--edge-a) 0,var(--edge-a) 1px,var(--edge-b) 1px,var(--edge-b) 2px)}
-.book-pages::after{content:"";position:absolute;top:5px;bottom:5px;right:-4px;width:4px;background:repeating-linear-gradient(to bottom,var(--edge-a) 0,var(--edge-a) 1px,var(--edge-b) 1px,var(--edge-b) 2px)}
+/* The open board is a case, not a frame: linen cloth with a light
+   model (a faint diagonal sheen from the top-left key), the page block
+   sitting in it behind a hairline seam, and fore-edge stacks on both
+   outer sides whose widths follow the reading progress (the vars are
+   set per render from the page-count thickness — see stackVars). */
+.book-board{position:relative;background:var(--board);background-image:linear-gradient(135deg,rgba(255,255,255,.07),rgba(255,255,255,0) 42%),repeating-linear-gradient(0deg,rgba(255,255,255,.018) 0,rgba(255,255,255,.018) 2px,transparent 2px,transparent 4px),repeating-linear-gradient(90deg,rgba(0,0,0,.022) 0,rgba(0,0,0,.022) 2px,transparent 2px,transparent 4px);padding:12px 20px 20px;border-radius:5px 12px 12px 5px;box-shadow:0 24px 50px rgba(28,26,23,.30),0 4px 14px rgba(28,26,23,.22)}
+.book-pages{position:relative;background:var(--paper);box-shadow:0 1px 3px rgba(15,25,18,.28),inset 0 0 0 1px rgba(74,58,28,.06)}
+.book-pages::before{content:"";position:absolute;left:5px;right:5px;bottom:calc(-1 * var(--etb,4px));height:var(--etb,4px);background:repeating-linear-gradient(to right,var(--edge-a) 0,var(--edge-a) 1px,var(--edge-b) 1px,var(--edge-b) 2px)}
+.book-pages::after{content:"";position:absolute;top:5px;bottom:5px;right:calc(-1 * var(--etr,4px));width:var(--etr,4px);background:repeating-linear-gradient(to bottom,var(--edge-a) 0,var(--edge-a) 1px,var(--edge-b) 1px,var(--edge-b) 2px)}
+.book-pages .stack-l{position:absolute;top:5px;bottom:5px;left:calc(-3px - var(--etl,0px));width:var(--etl,0px);background:repeating-linear-gradient(to bottom,var(--edge-a) 0,var(--edge-a) 1px,var(--edge-b) 1px,var(--edge-b) 2px)}
 .book-spread{position:relative;display:flex;align-items:stretch}
-.book-spread::before{content:"";position:absolute;left:50%;top:0;bottom:0;width:36px;transform:translateX(-50%);background:linear-gradient(to right,rgba(74,58,28,0),rgba(74,58,28,.09),rgba(74,58,28,.17),rgba(74,58,28,.09),rgba(74,58,28,0));pointer-events:none;z-index:2}
-.book-spread::after{content:"";position:absolute;left:50%;top:0;bottom:0;width:1px;background:rgba(74,58,28,.16);pointer-events:none;z-index:2}
+.book-spread::before{content:"";position:absolute;left:50%;top:0;bottom:0;width:28px;transform:translateX(-50%);background:linear-gradient(to right,rgba(74,58,28,0),rgba(74,58,28,.035),rgba(74,58,28,.075),rgba(74,58,28,.035),rgba(74,58,28,0));pointer-events:none;z-index:2}
+.book-spread::after{content:"";position:absolute;left:50%;top:0;bottom:0;width:1px;background:rgba(74,58,28,.08);pointer-events:none;z-index:2}
 .book-single{position:relative}
 .book-page{position:relative;min-width:0;padding:28px 30px 46px;background:var(--paper)}
 .book-spread .book-page{flex:1 1 50%}
@@ -178,6 +184,86 @@ body.immersive .admin-side{top:0;height:100vh;height:100dvh}
 .flip-face .book-spread.slice-right{right:0}
 .flip-face .book-single{position:absolute;inset:0}
 @media (prefers-reduced-motion:reduce){.flip-leaf{transition:none}}
+/* ----- the closed book -----
+   Book mode begins with the album as an object on the paper: a
+   hardcover posed at a slight yaw (front board, spine and a sliver of
+   page block visible under a gentle down-look), never a flat cover
+   image. Every length derives from --t, the closed thickness computed
+   from the page count (layflat calibration: T ≈ 0.23in + 0.0196in per
+   page over a 10in trim), resolved in container units against the
+   stage so it is right at any size: --sq is the squares (board
+   overhang, head/tail/fore-edge only), --boardt one board's edge,
+   --tb the page block between the boards. The front board hangs on a
+   hinge at the groove line; opening swings it to -180deg while the
+   book un-yaws and recentres into the first spread. */
+.cbook{--yaw:26deg;--groove-x:1.6cqw}
+.cb-stage{position:relative;container-type:inline-size;width:min(526px,88%);margin:8px auto 0;perspective:2000px;perspective-origin:50% 30%;cursor:pointer}
+.cb-book{position:relative;width:100%;transform-style:preserve-3d;transform:rotateY(var(--yaw));transition:transform .85s cubic-bezier(.22,.8,.24,1) .07s;
+  --t:clamp(14px,calc((0.23 + 0.0196 * var(--tn)) / 10 * (100cqw / var(--r))),calc(0.15 * (100cqw / var(--r))));
+  --sq:1.2cqw;
+  --boardt:clamp(2px,calc(var(--t) * .16),6px);
+  --tb:calc(var(--t) - 2 * var(--boardt))}
+.cbook.opening .cb-book{transform:rotateY(0deg) translateX(50%)}
+.cbook.cb-single.opening .cb-book{transform:rotateY(0deg)}
+.cbook.cb-openpose .cb-book{transform:rotateY(0deg) translateX(50%);transition:none}
+.cbook.cb-single.cb-openpose .cb-book{transform:rotateY(0deg);transition:none}
+/* Two-part floor shadow: a tight contact shadow hugging the footprint
+   and a softer cast shadow falling away from the top-left key. It
+   morphs toward the wider, shallower open footprint as the book opens. */
+.cb-shadow{position:absolute;left:-6%;right:-6%;bottom:-26px;height:70px;pointer-events:none;filter:blur(5px);transform:translate(1.5%,4px);transition:transform .85s cubic-bezier(.22,.8,.24,1) .07s,opacity .85s cubic-bezier(.22,.8,.24,1) .07s;background:radial-gradient(ellipse 46% 62% at 50% 50%,rgba(23,19,10,.42),rgba(23,19,10,0) 70%),radial-gradient(ellipse 72% 92% at 57% 44%,rgba(23,19,10,.20),rgba(23,19,10,0) 72%)}
+.cbook.opening .cb-shadow,.cbook.cb-openpose .cb-shadow{transform:translate(26%,6px) scaleX(1.55);opacity:.8}
+.cbook.cb-openpose .cb-shadow{transition:none}
+/* Back board: the case's far half, a touch darker under the light. */
+.cb-back{position:absolute;inset:0;border-radius:3px 7px 7px 3px;background-color:var(--board);background-image:linear-gradient(rgba(0,0,0,.16),rgba(0,0,0,.16)),repeating-linear-gradient(0deg,rgba(255,255,255,.018) 0,rgba(255,255,255,.018) 2px,transparent 2px,transparent 4px),repeating-linear-gradient(90deg,rgba(0,0,0,.022) 0,rgba(0,0,0,.022) 2px,transparent 2px,transparent 4px);transform:translateZ(0)}
+/* Spine: cover cloth ~10% darker, with a soft sheen band along its
+   round. Its width is the book's whole thickness; the title rides it
+   bottom-to-top only when the spine is thick enough to carry type. */
+.cb-spine{position:absolute;left:0;top:0;width:var(--t);height:100%;transform-origin:left center;transform:rotateY(-90deg);background-color:var(--board);background-image:linear-gradient(90deg,rgba(0,0,0,.30),rgba(255,255,255,.09) 42%,rgba(255,255,255,.15) 52%,rgba(0,0,0,.34)),repeating-linear-gradient(0deg,rgba(255,255,255,.018) 0,rgba(255,255,255,.018) 2px,transparent 2px,transparent 4px);display:flex;align-items:center;justify-content:center;overflow:hidden}
+.cb-spine-title{display:none;writing-mode:vertical-rl;transform:rotate(180deg);font-family:var(--serif);font-size:.82rem;letter-spacing:.3em;text-transform:uppercase;color:var(--gold);white-space:nowrap;max-height:84%;overflow:hidden}
+.cbook.cb-spinetitle .cb-spine-title{display:block}
+/* Page block faces: layered leaf lines (a fine 2px/1px rhythm plus a
+   slower board-leaf rhythm) over a warm near-white, with the boards'
+   shadow lines and dark seams at both ends — never a solid block. */
+.cb-blockfore{position:absolute;left:calc(100% - var(--sq));top:var(--sq);width:var(--tb);height:calc(100% - 2 * var(--sq));transform-origin:left center;transform:translateZ(calc(var(--t) - var(--boardt))) rotateY(90deg);background-color:var(--edge-a);background-image:linear-gradient(90deg,rgba(74,58,28,.30),rgba(74,58,28,0) 24%,rgba(74,58,28,0) 76%,rgba(74,58,28,.32)),repeating-linear-gradient(90deg,var(--edge-a) 0,var(--edge-a) 2px,var(--edge-b) 2px,var(--edge-b) 3px),repeating-linear-gradient(90deg,rgba(120,100,60,.07) 0,rgba(120,100,60,.07) 7px,rgba(120,100,60,0) 7px,rgba(120,100,60,0) 13px)}
+.cb-blockhead{position:absolute;left:0;top:calc(var(--sq) - var(--tb));width:calc(100% - var(--sq));height:var(--tb);transform-origin:50% 100%;transform:translateZ(calc(var(--t) - var(--boardt))) rotateX(90deg);background-color:var(--edge-a);background-image:linear-gradient(180deg,rgba(74,58,28,.28),rgba(74,58,28,0) 26%,rgba(74,58,28,0) 74%,rgba(74,58,28,.32)),repeating-linear-gradient(0deg,var(--edge-a) 0,var(--edge-a) 2px,var(--edge-b) 2px,var(--edge-b) 3px),repeating-linear-gradient(0deg,rgba(120,100,60,.07) 0,rgba(120,100,60,.07) 7px,rgba(120,100,60,0) 7px,rgba(120,100,60,0) 13px)}
+/* The block's top page is the title page itself, so the cover swing
+   reveals exactly the page the open book will show. */
+.cb-toppage{position:absolute;left:0;top:var(--sq);width:calc(100% - var(--sq));height:calc(100% - 2 * var(--sq));transform:translateZ(calc(var(--t) - var(--boardt)));background:var(--paper)}
+.cb-toppage .book-page{height:100%}
+/* The front board and its hinge. The hinge wrapper sits in the front
+   plane and turns at the groove line; the board's two faces are the
+   printed cover and, inside, a pastedown endpaper framed by the
+   cover material's turn-in. */
+.cb-hinge{position:absolute;inset:0;transform-style:preserve-3d;transform:translateZ(var(--t)) rotateY(0deg);transform-origin:var(--groove-x) 50%;transition:transform .85s cubic-bezier(.22,.8,.24,1)}
+.cbook.opening .cb-hinge{transform:translateZ(var(--t)) rotateY(-180deg)}
+.cbook.cb-openpose .cb-hinge{transform:translateZ(var(--t)) rotateY(-180deg);transition:none}
+.cb-front{position:absolute;inset:0;border-radius:3px 7px 7px 3px;overflow:hidden;background-color:var(--board);background-image:repeating-linear-gradient(0deg,rgba(255,255,255,.018) 0,rgba(255,255,255,.018) 2px,transparent 2px,transparent 4px),repeating-linear-gradient(90deg,rgba(0,0,0,.022) 0,rgba(0,0,0,.022) 2px,transparent 2px,transparent 4px);backface-visibility:hidden;-webkit-backface-visibility:hidden}
+.cb-inside{position:absolute;inset:0;border-radius:3px 7px 7px 3px;overflow:hidden;background-color:var(--board);background-image:repeating-linear-gradient(0deg,rgba(255,255,255,.018) 0,rgba(255,255,255,.018) 2px,transparent 2px,transparent 4px),repeating-linear-gradient(90deg,rgba(0,0,0,.022) 0,rgba(0,0,0,.022) 2px,transparent 2px,transparent 4px);transform:rotateY(180deg) translateZ(var(--boardt));backface-visibility:hidden;-webkit-backface-visibility:hidden}
+.cb-pastedown{position:absolute;inset:5.5% 6% 5.5% 4.5%;background:var(--surface-2);box-shadow:inset 4px 0 8px rgba(20,26,18,.20),inset 0 0 0 1px rgba(20,26,18,.06)}
+/* Light on the board, over every cover style: a faint diagonal sheen
+   from the key light, and the hinge groove — a dark dip and a light
+   ridge — running down the joint. This strip, not a border, is what
+   makes the green read as a bound cover. */
+.cb-boardfx{position:absolute;inset:0;pointer-events:none;background-image:linear-gradient(115deg,rgba(255,255,255,.10),rgba(255,255,255,0) 42%),linear-gradient(90deg,rgba(0,0,0,.36),rgba(0,0,0,.06) 45%,rgba(255,255,255,.15) 68%,rgba(255,255,255,0));background-size:auto,3.4cqw 100%;background-position:0 0,var(--groove-x) 0;background-repeat:no-repeat}
+/* The board's printed design: tip-on photo and foil-toned type on the
+   green linen (Framed), a smaller print under a larger title
+   (Classic), or the photo itself under a scrim (Full-bleed). */
+.cb-cover{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;text-align:center;padding:8% 9% 7%;color:#f4efe3}
+.cb-cover .cover-kicker{color:var(--gold);margin-bottom:5%}
+.cb-tipon{width:80%;flex:1 1 auto;min-height:0;display:flex}
+.cb-tipon img{width:100%;height:100%;object-fit:cover}
+.cb-cover h1{font-family:var(--serif);font-weight:600;font-size:clamp(1.7rem,6.2cqw,2.6rem);color:#f4efe3;margin-top:5%;line-height:1.05}
+.cb-meta{margin-top:3%;font-size:11px;letter-spacing:.22em;text-transform:uppercase;color:rgba(244,239,227,.78)}
+.cb-cover .gold-rule{margin:4% auto}
+.cb-foot{margin-top:auto;font-size:10px;letter-spacing:.18em;text-transform:uppercase;color:rgba(244,239,227,.55)}
+.cb-cover-classic .cb-tipon{width:64%;flex:0 0 auto;height:40%}
+.cb-cover-classic h1{font-size:clamp(2rem,7.6cqw,3.1rem);margin-top:7%}
+.cb-cover-bleed{position:absolute;inset:0;padding:0}
+.cb-cover-bleed .cover-bleed-text{color:#f4efe3}
+.cb-cover-bleed .cover-bleed-text h1{color:#f4efe3}
+.cb-openrow{text-align:center;margin-top:38px}
+@media (max-width:640px){.cbook{--yaw:19deg}.cb-stage{perspective:1600px}}
+@media (prefers-reduced-motion:reduce){.cb-hinge,.cb-book,.cb-shadow{transition:none}}
 /* Inside a spread each page is half the width: layouts breathe smaller */
 .book-spread .page-inner{max-width:none}
 .book-spread .cover{max-width:none;padding:10px 0 4px}
