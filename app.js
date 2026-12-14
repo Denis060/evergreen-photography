@@ -729,7 +729,8 @@ function buildAlbumView(album, chapters, photos, project, container, opts) {
         resolve();
       }
       /* One bad or hung image must never wedge the book: after 3s the
-         turn proceeds anyway (the fade-in on load covers the rest). */
+         turn proceeds anyway and the photo paints the moment it is
+         ready (book photos carry no fade — see styles.css). */
       setTimeout(finish, 3000);
       im.src = src;
       if (im.decode) {
@@ -886,14 +887,20 @@ function buildAlbumView(album, chapters, photos, project, container, opts) {
      single page is the page ratio, a spread is two pages side by side.
      Every page fills that same box, so turning a page never resizes
      the book. */
-  function bookHtml() {
+  function spreadDivHtml(sp) {
     var r = bookPageRatio(album);
+    return '<div class="book-spread" style="aspect-ratio:' + fmtRatio(2 * r) + '">' + pageSlot(sp.left, "left") + pageSlot(sp.right, "right") + "</div>";
+  }
+  function singleDivHtml(i) {
+    var r = bookPageRatio(album);
+    return '<div class="book-single" style="aspect-ratio:' + fmtRatio(r) + '">' + pageSlot(i, "single") + "</div>";
+  }
+  function bookHtml() {
     var inner;
     if (spreadActive()) {
-      var sp = spreadOf(spreadStartFor(state.page));
-      inner = '<div class="book-spread" style="aspect-ratio:' + fmtRatio(2 * r) + '">' + pageSlot(sp.left, "left") + pageSlot(sp.right, "right") + "</div>";
+      inner = spreadDivHtml(spreadOf(spreadStartFor(state.page)));
     } else {
-      inner = '<div class="book-single" style="aspect-ratio:' + fmtRatio(r) + '">' + pageSlot(state.page, "single") + "</div>";
+      inner = singleDivHtml(state.page);
     }
     return '<div class="book"><div class="book-board"><div class="book-pages">' + inner + "</div></div>" + hintHtml() + "</div>";
   }
@@ -926,47 +933,84 @@ function buildAlbumView(album, chapters, photos, project, container, opts) {
     });
   }
 
+  /* Build a detached element from an HTML string (first element). */
+  function elFromHtml(html) {
+    var t = document.createElement("div");
+    t.innerHTML = html;
+    return t.firstElementChild;
+  }
+  /* Leaf faces are decorative copies: strip ids so a face never
+     duplicates a live control's id while it is in the document. */
+  function stripFaceIds(node) {
+    if (node.removeAttribute) node.removeAttribute("id");
+    Array.prototype.forEach.call(node.querySelectorAll("[id]"), function (n) { n.removeAttribute("id"); });
+    return node;
+  }
+  /* A flip face for one half of a spread: a complete spread render
+     (same markup, same .book-spread context, full book width) sliced
+     to the half the turning page occupies — see the .flip-face
+     .book-spread CSS for why a bare page is not faithful enough. */
+  function faceSpread(sp, half) {
+    var el = elFromHtml(spreadDivHtml(sp));
+    el.classList.add(half === "right" ? "slice-right" : "slice-left");
+    return stripFaceIds(el);
+  }
+
   /* Animate a leaf turning between the spread/page being left and the one
      being opened. The layer underneath is swapped to the in-between state
      a real book shows mid-turn; when the animation ends (or the safety
-     timeout fires) the destination is rendered for real, fully wired. */
+     timeout fires) the destination is rendered for real, fully wired.
+     The face that starts the turn is a CLONE of the live spread/page,
+     captured before the beneath swap replaces it, so the leaf's first
+     face is the page exactly as painted. The face it reveals is a fresh
+     render of the destination spread/page in the same container context,
+     sliced to the same half, so mid-flip frames are pixel-faithful to
+     the settled pages in spread and single mode, forward and back. */
   function flipTurn(from, to, dir) {
     var pagesEl = q(".book-pages");
     if (!pagesEl) return false;
     var spread = spreadActive();
-    var frontHtml, backHtml, beneathHtml;
+    var frontNode, backNode;
     if (spread) {
       var oldSp = spreadOf(spreadStartFor(from));
       var newSp = spreadOf(spreadStartFor(to));
-      if (dir === "next") {
-        beneathHtml = pageSlot(oldSp.left, "left") + pageSlot(newSp.right, "right");
-        frontHtml = pageSlot(oldSp.right, "right");
-        backHtml = pageSlot(newSp.left, "left");
-      } else {
-        beneathHtml = pageSlot(newSp.left, "left") + pageSlot(oldSp.right, "right");
-        frontHtml = pageSlot(newSp.right, "right");
-        backHtml = pageSlot(oldSp.left, "left");
-      }
       var spreadEl = pagesEl.querySelector(".book-spread");
       if (!spreadEl) return false;
-      spreadEl.innerHTML = beneathHtml;
-    } else {
+      var liveClone = stripFaceIds(spreadEl.cloneNode(true));
       if (dir === "next") {
-        beneathHtml = pageSlot(to, "single");
-        frontHtml = pageSlot(from, "single");
+        liveClone.classList.add("slice-right");
+        frontNode = liveClone;
+        backNode = faceSpread(newSp, "left");
+        spreadEl.innerHTML = pageSlot(oldSp.left, "left") + pageSlot(newSp.right, "right");
       } else {
-        beneathHtml = pageSlot(from, "single");
-        frontHtml = pageSlot(to, "single");
+        liveClone.classList.add("slice-left");
+        backNode = liveClone;
+        frontNode = faceSpread(newSp, "right");
+        spreadEl.innerHTML = pageSlot(newSp.left, "left") + pageSlot(oldSp.right, "right");
       }
-      backHtml = '<div class="book-page single blank-back" aria-hidden="true"></div>';
+    } else {
       var singleEl = pagesEl.querySelector(".book-single");
       if (!singleEl) return false;
-      singleEl.innerHTML = beneathHtml;
+      if (dir === "next") {
+        frontNode = stripFaceIds(singleEl.cloneNode(true));
+        singleEl.innerHTML = pageSlot(to, "single");
+      } else {
+        frontNode = stripFaceIds(elFromHtml(singleDivHtml(to)));
+        singleEl.innerHTML = pageSlot(from, "single");
+      }
+      backNode = elFromHtml('<div class="book-page single blank-back" aria-hidden="true"></div>');
     }
     var leaf = document.createElement("div");
     leaf.className = "flip-leaf " + (spread ? "half" : "full");
     leaf.setAttribute("aria-hidden", "true");
-    leaf.innerHTML = '<div class="flip-face flip-front">' + frontHtml + '</div><div class="flip-face flip-back">' + backHtml + "</div>";
+    var frontFace = document.createElement("div");
+    frontFace.className = "flip-face flip-front";
+    frontFace.appendChild(frontNode);
+    var backFace = document.createElement("div");
+    backFace.className = "flip-face flip-back";
+    backFace.appendChild(backNode);
+    leaf.appendChild(frontFace);
+    leaf.appendChild(backFace);
     leaf.style.transform = dir === "next" ? "rotateY(0deg)" : "rotateY(-180deg)";
     pagesEl.appendChild(leaf);
     flipping = true;

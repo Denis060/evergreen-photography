@@ -113,6 +113,14 @@ body.immersive .admin-side{top:0;height:100vh;height:100dvh}
 .print-frame img{width:100%;display:block;background:var(--frame-hold)}
 .photo .print-frame img{opacity:0;transition:opacity .6s ease}
 .photo .print-frame img.img-in{opacity:1}
+/* Inside the book there is no fade, ever. Book turns are gated on
+   decode, so a photo is complete before its page may show; the fade
+   on top of the gate WAS the visible blink — every fresh node built
+   during a turn (resting render, beneath layer, leaf faces) started
+   transparent and melted in over .6s, long after its bytes were
+   ready. Book photos paint at full opacity from the first frame.
+   The fade survives only outside the book (Grid tiles). */
+.book .photo .print-frame img{opacity:1;transition:none}
 
 /* Text action: letterspaced words with a gold underline, 44px tap area */
 .text-action{display:inline-flex;align-items:center;justify-content:center;background:none;border:none;border-bottom:1px solid var(--gold);border-radius:0;color:var(--heading);font-family:var(--sans);font-size:.82rem;font-weight:600;letter-spacing:.26em;text-transform:uppercase;padding:10px 4px 7px;min-height:44px;cursor:pointer}
@@ -157,6 +165,18 @@ body.immersive .admin-side{top:0;height:100vh;height:100dvh}
 .flip-face{position:absolute;inset:0;backface-visibility:hidden;-webkit-backface-visibility:hidden;overflow:hidden;background:var(--paper)}
 .flip-face .book-page{height:100%}
 .flip-back{transform:rotateY(180deg)}
+/* A flip face carries a whole spread (or single) render sliced to the
+   turning page's half, never a bare page: many layout rules are
+   scoped under .book-spread (the pair stacks, the cover/write-up/
+   chapter sizing, the bl-* tweaks), and a bare page inside the leaf
+   missed all of them — it flashed in the base layout (two portrait
+   boxes side by side) until the settled render snapped it right.
+   The spread inside a face is full book width and full height; the
+   slice classes pin the half that belongs to the turning page. */
+.flip-face .book-spread{position:absolute;top:0;bottom:0;width:200%}
+.flip-face .book-spread.slice-left{left:0}
+.flip-face .book-spread.slice-right{right:0}
+.flip-face .book-single{position:absolute;inset:0}
 @media (prefers-reduced-motion:reduce){.flip-leaf{transition:none}}
 /* Inside a spread each page is half the width: layouts breathe smaller */
 .book-spread .page-inner{max-width:none}
