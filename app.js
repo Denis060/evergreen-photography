@@ -370,6 +370,34 @@ var COVER_STYLES = {
   "classic": { name: "Classic" }
 };
 var COVER_STYLE_ORDER = ["framed", "bleed", "classic"];
+/* ----- cover colours -----
+   The book's cloth colour is an admin design choice, picked from a
+   curated row of swatches in the Book Designer. Each swatch defines
+   the whole palette by hand (never computed): the board colour, a
+   deeper tone for the spine, edges and endpaper family, the title
+   text colour that reads on the board, and a foil accent. The choice
+   is stored as `color` in the book_layout envelope, next to `cover`,
+   so it needs no column of its own; no envelope / no key = Evergreen,
+   exactly as every album has always looked. The values reach the book
+   as CSS vars (--board, --board-deep, --board-ink, --board-accent,
+   --endpaper) set on the book root — see boardVarDecls. Evergreen
+   itself emits no vars, so the default book keeps the theme's own
+   board colour in light and dark alike. */
+var COVER_COLORS = {
+  "evergreen": { name: "Evergreen", board: "#1d3b2a", deep: "#132a1e", ink: "#f4efe3", accent: "#c9a24b", endpaper: "#173324" },
+  "navy": { name: "Midnight Navy", board: "#1d2c47", deep: "#121e33", ink: "#eef0f6", accent: "#c9a24b", endpaper: "#152238" },
+  "charcoal": { name: "Charcoal", board: "#34343a", deep: "#222227", ink: "#f0eee9", accent: "#c9a24b", endpaper: "#26262c" },
+  "burgundy": { name: "Burgundy", board: "#5e2129", deep: "#40151c", ink: "#f7ece4", accent: "#d9b26a", endpaper: "#4c1a21" },
+  "ivory": { name: "Ivory", board: "#ece4cf", deep: "#d8cca9", ink: "#22301f", accent: "#8a6d2f", endpaper: "#4f4433" },
+  "black": { name: "Black", board: "#17171a", deep: "#0b0b0d", ink: "#f2f0ea", accent: "#c9a24b", endpaper: "#101013" },
+  "dusty-blue": { name: "Dusty Blue", board: "#5b7186", deep: "#41576a", ink: "#f4f6f7", accent: "#e6c87a", endpaper: "#3d5266" }
+};
+var COVER_COLOR_ORDER = ["evergreen", "navy", "charcoal", "burgundy", "ivory", "black", "dusty-blue"];
+function bookCoverColor(album) {
+  var raw = album && album.book_layout;
+  if (raw && typeof raw === "object" && !Array.isArray(raw) && COVER_COLORS[raw.color]) return raw.color;
+  return "evergreen";
+}
 /* book_layout is either the plain array of page entries (the original
    shape) or an envelope {pages: [...], cover: "bleed"} used when a
    cover style is saved with the design. Every reader unwraps through
@@ -577,6 +605,15 @@ function buildAlbumView(album, chapters, photos, project, container, opts) {
   opts = opts || {};
   var isPreview = !!opts.preview;
   var coverStyle = bookCoverStyle(album);
+  var coverColor = bookCoverColor(album);
+  /* The chosen cloth colour as CSS var declarations for the book
+     roots. Evergreen (the default) declares nothing: the theme's own
+     --board rules, light and dark, keep applying untouched. */
+  function boardVarDecls() {
+    if (coverColor === "evergreen") return "";
+    var c = COVER_COLORS[coverColor];
+    return "--board:" + c.board + ";--board-deep:" + c.deep + ";--board-ink:" + c.ink + ";--board-accent:" + c.accent + ";--endpaper:" + c.endpaper;
+  }
   function q(sel) { return container.querySelector(sel); }
   function qa(sel) { return container.querySelectorAll(sel); }
   function scrollTop() { if (!isPreview) window.scrollTo(0, 0); }
@@ -688,12 +725,16 @@ function buildAlbumView(album, chapters, photos, project, container, opts) {
     return t <= pages.length - 1 ? t : null;
   }
   function prevTarget() {
-    if (!spreadActive()) return state.page > 0 ? state.page - 1 : null;
+    /* In single-page mode the designed endpaper is a page of its own
+       before the title page: it lives at index -1, unnumbered like
+       the endpaper slot it replaces in a spread. */
+    if (!spreadActive()) return state.page > -1 ? state.page - 1 : null;
     var s = spreadStartFor(state.page);
     if (s === 0) return null;
     return s === 1 ? 0 : s - 2;
   }
   function countText() {
+    if (!spreadActive() && state.page === -1) return "Endpaper";
     if (spreadActive()) {
       var sp = spreadOf(spreadStartFor(state.page));
       if (sp.left != null && sp.right != null) return "Pages " + (sp.left + 1) + "\u2013" + (sp.right + 1) + " of " + pages.length;
@@ -824,6 +865,111 @@ function buildAlbumView(album, chapters, photos, project, container, opts) {
       '<div class="cb-foot">Photography by Mr. William</div></div>';
   }
 
+  /* ----- opening geometry: making the swap invisible -----
+     The flick at the end of the opening swing, found by frame
+     capture on the real path: there was no blank frame — the swing
+     itself was clean — but the hand-over was a one-frame CUT. The
+     title page revealed under the swinging cover was rendered at the
+     closed stage's own size and in the closed stage's layout context
+     (no .book-spread rules, so the cover photo ran taller, the title
+     larger, the meta line wrapped), and the moment the swing ended
+     the DOM swapped to the real spread, where the same page reflowed
+     smaller and the whole book jumped wider and taller. Two fixes:
+     (1) the block's top page now renders inside the SAME context the
+     spread will give it — a full .book-spread (or .book-single)
+     render sliced to the title page's half, exactly like a flip
+     face — so its layout is the settled layout from the first frame;
+     (2) the closed stage is measured against the real spread before
+     it is built (probeClosedAlign): its width, page ratio and end
+     pose are corrected so the top page lands pixel-for-pixel where
+     the spread's title page will sit. The swap then changes only
+     what a real opening changes: the cover's inside becomes the
+     endpaper page as the book settles into its case. */
+  var cbAlign = null;
+  /* Solve the stage from a measured title-page rect: top page width
+     = stageW - sq and sq = 1.2% of stageW, so stageW = pageWidth /
+     0.988; the book's ratio is then nudged so the top page's height
+     matches too (the squares eat height twice, width once). The end
+     pose (centred stage + translateX(50%)) lands the top page at the
+     body's midpoint by construction; --cb-endx absorbs any remainder.
+     margin-top is corrected so the top page's head matches as well.
+     All deltas are a few px: the rest pose is visually unchanged. */
+  function computeAlign(pr, br, W) {
+    if (!W || !pr.width || !pr.height) return;
+    var S = pr.width / 0.988;
+    var sqPx = 0.012 * S;
+    cbAlign = {
+      stageW: S,
+      ratio: S / (pr.height + 2 * sqPx),
+      endx: (pr.left - br.left) - W / 2,
+      mtop: (pr.top - br.top) - 10 - sqPx
+    };
+  }
+  /* Returns the title page's rect relative to the album body (the
+     target the closed stage must land on), or null. */
+  function probeClosedAlign() {
+    cbAlign = null;
+    if (!spreadActive()) return null; /* single mode keeps the tuned stage */
+    var body = q("#album-body");
+    if (!body) return null;
+    body.innerHTML = '<div class="book" style="' + stackVars() + '"><div class="book-board"><div class="book-pages"><div class="stack-l"></div>' +
+      spreadDivHtml(spreadOf(0)) + '</div></div></div>';
+    var pg = body.querySelector(".book-page.right");
+    if (!pg) return null;
+    var br = body.getBoundingClientRect(), pr = pg.getBoundingClientRect();
+    computeAlign(pr, br, body.clientWidth);
+    if (!cbAlign) return null;
+    return { left: pr.left - br.left, top: pr.top - br.top, width: pr.width, height: pr.height };
+  }
+  /* Second pass, empirical: the closed stage's first build is close
+     but not exact — the top page sits ~28px toward the viewer on its
+     page block, so the stage's perspective inflates and shifts it a
+     few px, and margin behaviour adds its own constants. Rather than
+     model all that, measure the built book in its open pose (the
+     swing's end state, transitions off) against the target rect and
+     correct width, ratio, end offset and headroom by the measured
+     deltas, then rebuild. Two passes converge to under a pixel.
+     Everything happens synchronously before paint. */
+  function refineClosedAlign(target) {
+    var body = q("#album-body");
+    var root = q(".cbook");
+    if (!body || !root || !cbAlign || !target) return;
+    for (var pass = 0; pass < 2; pass++) {
+      root.classList.add("cb-openpose");
+      var tp = root.querySelector(".cb-toppage");
+      if (!tp) { root.classList.remove("cb-openpose"); return; }
+      var br = body.getBoundingClientRect(), tr = tp.getBoundingClientRect();
+      root.classList.remove("cb-openpose");
+      var dx = target.left - (tr.left - br.left);
+      var dy = target.top - (tr.top - br.top);
+      var dw = target.width - tr.width;
+      var dh = target.height - tr.height;
+      if (Math.abs(dx) < 0.75 && Math.abs(dy) < 0.75 && Math.abs(dw) < 0.75 && Math.abs(dh) < 0.75) return;
+      var S = cbAlign.stageW + dw / 0.988;
+      var bookH = cbAlign.stageW / cbAlign.ratio + dh / 0.988;
+      cbAlign = {
+        stageW: S,
+        ratio: S / bookH,
+        endx: cbAlign.endx + dx,
+        mtop: cbAlign.mtop,
+        pady: (cbAlign.pady || 0) + dy
+      };
+      body.innerHTML = closedHtml();
+      root = q(".cbook");
+      if (!root) return;
+    }
+  }
+  /* The block's top page: the title page in its settled layout
+     context. In spread terms it is the right half of view 0's spread
+     (the blank left slot rides along inside the 200%-wide wrapper
+     and is clipped away, exactly as a flip face slices a spread). */
+  function toppageHtml() {
+    if (bookSpread()) {
+      return '<div class="book-spread cb-topctx">' + pageSlot(null, "left") + pageSlot(0, "right") + '</div>';
+    }
+    return '<div class="book-single cb-topctx">' + pageSlot(0, "single") + '</div>';
+  }
+
   /* The closed book as a 3D object. Faces (see styles.css .cb-*):
      back board at z=0, spine down the left, the page block (fore-edge
      and head faces plus the title page on top) sunk between the boards
@@ -833,15 +979,22 @@ function buildAlbumView(album, chapters, photos, project, container, opts) {
   function closedHtml() {
     var r = bookPageRatio(album);
     var single = !bookSpread();
-    return '<div class="book cbook' + (single ? " cb-single" : "") + '">' +
-      '<div class="cb-stage">' +
+    var aligned = !!(cbAlign && !single);
+    var decls = boardVarDecls();
+    var rootStyle = decls;
+    if (aligned && cbAlign.endx) rootStyle += (rootStyle ? ";" : "") + "--cb-endx:" + cbAlign.endx.toFixed(1) + "px";
+    if (aligned && cbAlign.pady) rootStyle += (rootStyle ? ";" : "") + "padding-top:" + cbAlign.pady.toFixed(1) + "px";
+    var stageStyle = aligned ? ' style="width:' + cbAlign.stageW.toFixed(1) + "px;margin-top:" + cbAlign.mtop.toFixed(1) + 'px"' : "";
+    var bookRatio = aligned ? cbAlign.ratio : r;
+    return '<div class="book cbook' + (single ? " cb-single" : "") + '"' + (rootStyle ? ' style="' + rootStyle + '"' : "") + '>' +
+      '<div class="cb-stage"' + stageStyle + '>' +
         '<div class="cb-shadow"></div>' +
-        '<div class="cb-book" style="aspect-ratio:' + fmtRatio(r) + ";--tn:" + pages.length + ";--r:" + fmtRatio(r) + '">' +
+        '<div class="cb-book" style="aspect-ratio:' + fmtRatio(bookRatio) + ";--tn:" + pages.length + ";--r:" + fmtRatio(r) + '">' +
           '<div class="cb-back"></div>' +
           '<div class="cb-spine"><span class="cb-spine-title">' + esc(album.title) + '</span></div>' +
           '<div class="cb-blockfore"></div>' +
           '<div class="cb-blockhead"></div>' +
-          '<div class="cb-toppage">' + pageSlot(0, "right") + '</div>' +
+          '<div class="cb-toppage">' + toppageHtml() + '</div>' +
           '<div class="cb-hinge">' +
             '<div class="cb-inside"><div class="cb-pastedown"></div></div>' +
             '<div class="cb-front">' + coverBoardHtml() + '<div class="cb-boardfx"></div></div>' +
@@ -860,7 +1013,12 @@ function buildAlbumView(album, chapters, photos, project, container, opts) {
   function renderClosed() {
     state.overview = false;
     lastSpreadState = spreadActive();
+    /* Measure the destination spread first (synchronously, before
+       any paint) so the closed stage can be built to land on it,
+       then refine the built stage against that measurement. */
+    var alignTarget = probeClosedAlign();
     q("#album-body").innerHTML = closedHtml();
+    if (alignTarget) refineClosedAlign(alignTarget);
     q("#page-count").textContent = pages.length + " pages";
     var ovBtn = q("#overview-btn");
     if (ovBtn) ovBtn.style.display = "none";
@@ -874,6 +1032,28 @@ function buildAlbumView(album, chapters, photos, project, container, opts) {
   function renderBookSurface() {
     if (state.opened) renderPage(); else renderClosed();
   }
+  /* The swing is two transitions on two clocks: the hinge (850ms)
+     and the book's own un-yaw (850ms after a 70ms delay). Finishing
+     on the hinge alone swapped the DOM while the book was still a
+     few degrees yawed — a small snap riding on top of the swap.
+     The hand-over now waits for BOTH transforms to end (the safety
+     timer still guarantees it if a transitionend never fires). */
+  function whenSwingEnds(hinge, bookEl, done, timerRef) {
+    var hDone = false, bDone = false, fired = false;
+    function maybe() { if (!fired && hDone && bDone) { fired = true; done(); } }
+    function arm(el, set) {
+      if (!el) { set(); return; }
+      el.addEventListener("transitionend", function h(e) {
+        if (e.propertyName !== "transform") return;
+        el.removeEventListener("transitionend", h);
+        set(); maybe();
+      });
+    }
+    arm(hinge, function () { hDone = true; });
+    arm(bookEl, function () { bDone = true; });
+    maybe();
+    return setTimeout(function () { if (!fired) { fired = true; done(); } }, 1200);
+  }
   function openBook() {
     if (state.opened || openingBook || closingBook || state.mode !== "book") return;
     openingBook = true;
@@ -882,13 +1062,7 @@ function buildAlbumView(album, chapters, photos, project, container, opts) {
       var root = q(".cbook");
       if (!root || reducedMotionNow()) { finishOpenNow(); return; }
       root.classList.add("opening");
-      openTimer = setTimeout(finishOpenNow, 1050);
-      var hinge = q(".cb-hinge");
-      if (hinge) hinge.addEventListener("transitionend", function h(e) {
-        if (e.propertyName !== "transform") return;
-        hinge.removeEventListener("transitionend", h);
-        finishOpenNow();
-      });
+      openTimer = whenSwingEnds(q(".cb-hinge"), q(".cb-book"), finishOpenNow);
     });
   }
   function finishOpenNow() {
@@ -902,7 +1076,21 @@ function buildAlbumView(album, chapters, photos, project, container, opts) {
     if (!state.opened || openingBook || closingBook || state.mode !== "book") return;
     if (reducedMotionNow()) { state.opened = false; renderClosed(); return; }
     closingBook = true;
+    /* Measure the live spread before replacing it, so the closed
+       book's open pose starts exactly where the spread sits (the
+       same alignment the opening lands on, run in reverse). */
+    var liveTarget = null;
+    if (spreadActive()) {
+      var body0 = q("#album-body");
+      var livePg = body0 && body0.querySelector(".book-page.right");
+      if (livePg) {
+        var br0 = body0.getBoundingClientRect(), pr0 = livePg.getBoundingClientRect();
+        computeAlign(pr0, br0, body0.clientWidth);
+        liveTarget = { left: pr0.left - br0.left, top: pr0.top - br0.top, width: pr0.width, height: pr0.height };
+      }
+    }
     q("#album-body").innerHTML = closedHtml();
+    if (liveTarget) refineClosedAlign(liveTarget);
     q("#page-count").textContent = pages.length + " pages";
     var ovBtn = q("#overview-btn");
     if (ovBtn) ovBtn.style.display = "none";
@@ -916,13 +1104,7 @@ function buildAlbumView(album, chapters, photos, project, container, opts) {
       requestAnimationFrame(function () {
         if (!closingBook) return;
         root.classList.remove("cb-openpose");
-        closeTimer = setTimeout(finishCloseNow, 1050);
-        var hinge = q(".cb-hinge");
-        if (hinge) hinge.addEventListener("transitionend", function h(e) {
-          if (e.propertyName !== "transform") return;
-          hinge.removeEventListener("transitionend", h);
-          finishCloseNow();
-        });
+        closeTimer = whenSwingEnds(q(".cb-hinge"), q(".cb-book"), finishCloseNow);
       });
     });
   }
@@ -933,12 +1115,14 @@ function buildAlbumView(album, chapters, photos, project, container, opts) {
     state.opened = false;
     renderClosed();
   }
-  /* Previous, from anywhere it is invoked: on the first spread it
-     closes the book instead of turning. */
+  /* Previous, from anywhere it is invoked: at the very start of the
+     book (the first spread, or the endpaper on a phone) it closes
+     the book instead of turning. */
   function prevAction() {
     if (state.mode !== "book" || !state.opened) return;
-    if (state.page === 0 && prevTarget() === null) { closeBook(); return; }
-    turnTo(prevTarget(), "prev");
+    var t = prevTarget();
+    if (t === null) { closeBook(); return; }
+    turnTo(t, "prev");
   }
 
   function pageHtml(i) {
@@ -1022,6 +1206,26 @@ function buildAlbumView(album, chapters, photos, project, container, opts) {
     return html;
   }
 
+  /* The designed endpaper: the page that faces the title page when
+     the book opens. A real album's endpaper is a deliberate surface,
+     not a blank — a deep tone of the book's own cloth colour, a fine
+     diamond lattice over the linen, and one small centred mark: the
+     studio name over a gold rule, the album title and its date. It
+     carries no page number. In a spread it fills view 0's left slot;
+     on a phone it is a page of its own at index -1. (The pastedown
+     inside the swinging cover is a different surface and keeps its
+     own paper-inset treatment.) */
+  function endpaperSlot(side) {
+    var dateLine = project.event_date ? fmtDate(project.event_date) : "";
+    return '<div class="book-page ' + side + ' endpaper"><div class="page-inner endpaper-page">' +
+      '<div class="endpaper-mark">' +
+      '<div class="endpaper-kicker">Evergreen Photography</div>' +
+      '<div class="endpaper-rule"></div>' +
+      '<div class="endpaper-title">' + esc(album.title) + '</div>' +
+      (dateLine ? '<div class="endpaper-date">' + esc(dateLine) + '</div>' : '') +
+      '</div></div></div>';
+  }
+
   function pageSlot(i, side) {
     if (i == null) return '<div class="book-page ' + side + ' blank" aria-hidden="true"></div>';
     /* A full-bleed page drops the page padding so its photo truly
@@ -1056,11 +1260,14 @@ function buildAlbumView(album, chapters, photos, project, container, opts) {
      the book. */
   function spreadDivHtml(sp) {
     var r = bookPageRatio(album);
-    return '<div class="book-spread" style="aspect-ratio:' + fmtRatio(2 * r) + '">' + pageSlot(sp.left, "left") + pageSlot(sp.right, "right") + "</div>";
+    /* View 0's left slot is the endpaper, not a blank page. */
+    var left = (sp.left == null && sp.right === 0) ? endpaperSlot("left") : pageSlot(sp.left, "left");
+    return '<div class="book-spread" style="aspect-ratio:' + fmtRatio(2 * r) + '">' + left + pageSlot(sp.right, "right") + "</div>";
   }
   function singleDivHtml(i) {
     var r = bookPageRatio(album);
-    return '<div class="book-single" style="aspect-ratio:' + fmtRatio(r) + '">' + pageSlot(i, "single") + "</div>";
+    var inner = i === -1 ? endpaperSlot("single") : pageSlot(i, "single");
+    return '<div class="book-single" style="aspect-ratio:' + fmtRatio(r) + '">' + inner + "</div>";
   }
   /* Fore-edge stacks for the open book, from the same page-count
      thickness as the closed book: the left stack is the pages already
@@ -1081,7 +1288,9 @@ function buildAlbumView(album, chapters, photos, project, container, opts) {
     var sp = spreadActive() ? spreadOf(start) : null;
     var endIdx = sp ? (sp.right != null ? sp.right : start) : state.page;
     var denom = Math.max(1, n - 1);
-    var l = edge * (start / denom), r = edge * ((n - 1 - endIdx) / denom);
+    /* The endpaper (index -1 in single mode) sits before page 0:
+       clamp so its stacks read as "nothing turned, everything left". */
+    var l = Math.max(0, Math.min(edge, edge * (start / denom))), r = Math.max(0, Math.min(edge, edge * ((n - 1 - endIdx) / denom)));
     return "--etl:" + l.toFixed(1) + "px;--etr:" + r.toFixed(1) + "px;--etb:" + edge.toFixed(1) + "px";
   }
   function bookHtml() {
@@ -1091,7 +1300,8 @@ function buildAlbumView(album, chapters, photos, project, container, opts) {
     } else {
       inner = singleDivHtml(state.page);
     }
-    return '<div class="book" style="' + stackVars() + '"><div class="book-board"><div class="book-pages"><div class="stack-l"></div>' + inner + "</div></div>" + hintHtml() + "</div>";
+    var decls = boardVarDecls();
+    return '<div class="book" style="' + stackVars() + (decls ? ";" + decls : "") + '"><div class="book-board"><div class="book-pages"><div class="stack-l"></div>' + inner + "</div></div>" + hintHtml() + "</div>";
   }
 
   function renderPage() {
@@ -1819,7 +2029,7 @@ function renderProjectView(main) {
    clients until "Save design" writes albums.book_layout. Entering the
    section always restarts from the saved design (or the auto design). */
 var bookWork = null, bookSaved = null, bookDirty = false, bookPicker = null, bookChapters = [], bookAlbumId = null;
-var bookSelected = null, bookCurrentAlbum = null, bookCoverStyleWork = "framed";
+var bookSelected = null, bookCurrentAlbum = null, bookCoverStyleWork = "framed", bookColorWork = "evergreen";
 
 function bookVisiblePhotos() { return adminPhotos.filter(function (p) { return !p.is_hidden; }); }
 function bookPhotoById(id) { return adminPhotos.filter(function (p) { return p.id === id; })[0] || null; }
@@ -1898,6 +2108,7 @@ function renderBookSection(section, proj, album) {
     bookVisiblePhotos().forEach(function (p) { byId[p.id] = p; });
     bookSaved = sanitizeBookLayout(album.book_layout, byId);
     bookCoverStyleWork = bookCoverStyle(album);
+    bookColorWork = bookCoverColor(album);
     bookWork = bookSaved ? JSON.parse(JSON.stringify(bookSaved)) : autoDesignBook(bookVisiblePhotos(), bookChapters);
     bookDirty = false;
     bookAlbumId = album.id;
@@ -1929,12 +2140,20 @@ function renderBookDesigner() {
       return '<button type="button" class="bd-size-btn' + (k === bookCoverStyleWork ? " active" : "") + '" data-bd-cover="' + k + '">' + COVER_STYLES[k].name + '</button>';
     }).join("") + '</div>' +
     '<p class="sub">Framed is the classic title page. Full-bleed lets the cover photo fill the page with the title over it. Classic pairs a smaller print with a larger title. The cover style saves together with the design.</p></div>';
+  var colorPicker =
+    '<div class="bd-size-row"><span class="bd-size-label">Cover colour</span><div class="bd-sizes bd-colors">' +
+    COVER_COLOR_ORDER.map(function (k) {
+      var c = COVER_COLORS[k];
+      return '<button type="button" class="bd-size-btn bd-color-btn' + (k === bookColorWork ? " active" : "") + '" data-bd-color="' + k + '"><span class="bd-color-chip" style="background:' + c.board + '"></span>' + esc(c.name) + '</button>';
+    }).join("") + '</div>' +
+    '<p class="sub">The cloth colour of the whole book: the closed cover, spine and boards, and the endpaper inside. It saves together with the design, and it stays yours even if you go back to an automatic design.</p></div>';
   host.innerHTML =
     '<div class="admin-card bd-head"><h2>Book Designer</h2>' +
     '<p class="sub" id="bd-status">' + esc(bookStatusText()) + '</p>' +
     '<p class="sub">Design the photo pages of this album. The cover, write-up and thank-you pages are added automatically, and Grid and Story always show every photo. Until you save a design, the book designs itself from the photo order.</p>' +
     sizePicker +
     coverPicker +
+    colorPicker +
     '<div class="bd-actions">' +
       '<button type="button" class="btn ghost small" data-bd-autodesign>Auto-design</button>' +
       '<button type="button" class="btn small" data-bd-save>Save design</button>' +
@@ -2095,16 +2314,22 @@ function bookSaveDesign(album) {
       return out;
     });
   var pagesVal = cleaned.length ? cleaned : null;
-  /* Storage shape: while the cover style is the default Framed, the
-     value stays the plain array it has always been. A non-default
-     cover style wraps the pages in an envelope {pages, cover} — both
-     readers (sanitizeBookLayout, resolveLayoutPages) unwrap it, and
-     an envelope with pages:null still carries the style over an
-     automatic design. */
+  /* Storage shape: while the cover style is the default Framed AND
+     the colour is the default Evergreen, the value stays the plain
+     array it has always been. Anything non-default wraps the pages
+     in an envelope {pages, cover, color} — every reader unwraps it,
+     an envelope with pages:null still carries style and colour over
+     an automatic design, and a missing colour key means Evergreen.
+     Saving therefore never clobbers the pages: they are written from
+     the working copy, which entered as the saved design itself. */
   var cs = COVER_STYLES[bookCoverStyleWork] ? bookCoverStyleWork : "framed";
+  var col = COVER_COLORS[bookColorWork] ? bookColorWork : "evergreen";
   var value;
-  if (pagesVal && cs === "framed") value = pagesVal;
-  else if (pagesVal || cs !== "framed") value = { pages: pagesVal, cover: cs };
+  if (pagesVal && cs === "framed" && col === "evergreen") value = pagesVal;
+  else if (pagesVal || cs !== "framed" || col !== "evergreen") {
+    value = { pages: pagesVal, cover: cs };
+    if (col !== "evergreen") value.color = col;
+  }
   else value = null;
   patch("albums?id=eq." + album.id, { book_layout: value }).then(function () {
     album.book_layout = value;
@@ -2138,8 +2363,16 @@ function bookSetSize(album, size) {
   });
 }
 function bookUseAutomatic(album) {
-  patch("albums?id=eq." + album.id, { book_layout: null }).then(function () {
-    album.book_layout = null;
+  /* "Use automatic" clears the PAGES, not the design identity: a
+     chosen cover colour stays, carried by an envelope with
+     pages:null over the automatic design (the same way a cover style
+     rides in an envelope). The cover style returns to Framed, as it
+     always has. With the default Evergreen colour there is nothing
+     to carry, and the value is the plain null it has always been. */
+  var col = COVER_COLORS[bookColorWork] ? bookColorWork : "evergreen";
+  var value = col !== "evergreen" ? { pages: null, color: col } : null;
+  patch("albums?id=eq." + album.id, { book_layout: value }).then(function () {
+    album.book_layout = value;
     bookSaved = null;
     bookCoverStyleWork = "framed";
     bookWork = autoDesignBook(bookVisiblePhotos(), bookChapters);
@@ -2174,6 +2407,7 @@ function wireBookDesigner(section, proj, album) {
     if (!e.target.closest) return;
     var t;
     if ((t = e.target.closest("[data-bd-cover]"))) { bookCoverStyleWork = t.getAttribute("data-bd-cover"); bookDirty = true; renderBookDesigner(); return; }
+    if ((t = e.target.closest("[data-bd-color]"))) { bookColorWork = t.getAttribute("data-bd-color"); bookDirty = true; renderBookDesigner(); return; }
     if ((t = e.target.closest("[data-bd-size]"))) { bookSetSize(album, t.getAttribute("data-bd-size")); return; }
     if ((t = e.target.closest("[data-bd-remove]"))) {
       var rp = +t.getAttribute("data-page");

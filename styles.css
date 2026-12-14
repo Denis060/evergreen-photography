@@ -161,6 +161,18 @@ body.immersive .admin-side{top:0;height:100vh;height:100dvh}
 .book-spread .book-page{flex:1 1 50%}
 .book-single .book-page{width:100%}
 .book-page.blank,.book-page.blank-back{background:var(--surface-2)}
+/* The designed endpaper: a deep tone of the book's own cloth (the
+   chosen swatch's endpaper tone; the theme's board colour by
+   default), a fine diamond lattice over the linen weave at low
+   contrast, and one small centred mark. It reads as a deliberate
+   surface the moment the book opens, never as an empty page. Its
+   text is fixed cream and gold: every endpaper tone is deep. */
+.book-page.endpaper{background-color:var(--endpaper,var(--board));background-image:repeating-linear-gradient(45deg,rgba(255,255,255,.05) 0,rgba(255,255,255,.05) 1px,transparent 1px,transparent 13px),repeating-linear-gradient(-45deg,rgba(255,255,255,.05) 0,rgba(255,255,255,.05) 1px,transparent 1px,transparent 13px),repeating-linear-gradient(0deg,rgba(255,255,255,.018) 0,rgba(255,255,255,.018) 2px,transparent 2px,transparent 4px),repeating-linear-gradient(90deg,rgba(0,0,0,.022) 0,rgba(0,0,0,.022) 2px,transparent 2px,transparent 4px);color:#f4efe3}
+.endpaper-page{align-items:center;justify-content:center;text-align:center}
+.endpaper-kicker{font-size:.72rem;letter-spacing:.34em;text-transform:uppercase;color:var(--gold)}
+.endpaper-rule{width:44px;height:1px;background:var(--gold);margin:18px auto}
+.endpaper-title{font-family:var(--serif);font-size:1.7rem;font-weight:600;line-height:1.12}
+.endpaper-date{margin-top:12px;font-size:.72rem;letter-spacing:.22em;text-transform:uppercase;color:rgba(244,239,227,.72)}
 .page-num{position:absolute;bottom:15px;font-family:var(--serif);font-style:italic;font-size:.92rem;color:var(--meta);z-index:3}
 .book-page.left .page-num{left:24px}
 .book-page.right .page-num,.book-page.single .page-num{right:24px}
@@ -203,9 +215,9 @@ body.immersive .admin-side{top:0;height:100vh;height:100dvh}
   --sq:1.2cqw;
   --boardt:clamp(2px,calc(var(--t) * .16),6px);
   --tb:calc(var(--t) - 2 * var(--boardt))}
-.cbook.opening .cb-book{transform:rotateY(0deg) translateX(50%)}
+.cbook.opening .cb-book{transform:rotateY(0deg) translateX(calc(50% + var(--cb-endx,0px)))}
 .cbook.cb-single.opening .cb-book{transform:rotateY(0deg)}
-.cbook.cb-openpose .cb-book{transform:rotateY(0deg) translateX(50%);transition:none}
+.cbook.cb-openpose .cb-book{transform:rotateY(0deg) translateX(calc(50% + var(--cb-endx,0px)));transition:none}
 .cbook.cb-single.cb-openpose .cb-book{transform:rotateY(0deg);transition:none}
 /* Two-part floor shadow: a tight contact shadow hugging the footprint
    and a softer cast shadow falling away from the top-left key. It
@@ -214,12 +226,12 @@ body.immersive .admin-side{top:0;height:100vh;height:100dvh}
 .cbook.opening .cb-shadow,.cbook.cb-openpose .cb-shadow{transform:translate(26%,6px) scaleX(1.55);opacity:.8}
 .cbook.cb-openpose .cb-shadow{transition:none}
 /* Back board: the case's far half, a touch darker under the light. */
-.cb-back{position:absolute;inset:0;border-radius:3px 7px 7px 3px;background-color:var(--board);background-image:linear-gradient(rgba(0,0,0,.16),rgba(0,0,0,.16)),repeating-linear-gradient(0deg,rgba(255,255,255,.018) 0,rgba(255,255,255,.018) 2px,transparent 2px,transparent 4px),repeating-linear-gradient(90deg,rgba(0,0,0,.022) 0,rgba(0,0,0,.022) 2px,transparent 2px,transparent 4px);transform:translateZ(0)}
+.cb-back{position:absolute;inset:0;border-radius:3px 7px 7px 3px;background-color:var(--board-deep,var(--board));background-image:linear-gradient(rgba(0,0,0,.16),rgba(0,0,0,.16)),repeating-linear-gradient(0deg,rgba(255,255,255,.018) 0,rgba(255,255,255,.018) 2px,transparent 2px,transparent 4px),repeating-linear-gradient(90deg,rgba(0,0,0,.022) 0,rgba(0,0,0,.022) 2px,transparent 2px,transparent 4px);transform:translateZ(0)}
 /* Spine: cover cloth ~10% darker, with a soft sheen band along its
    round. Its width is the book's whole thickness; the title rides it
    bottom-to-top only when the spine is thick enough to carry type. */
-.cb-spine{position:absolute;left:0;top:0;width:var(--t);height:100%;transform-origin:left center;transform:rotateY(-90deg);background-color:var(--board);background-image:linear-gradient(90deg,rgba(0,0,0,.30),rgba(255,255,255,.09) 42%,rgba(255,255,255,.15) 52%,rgba(0,0,0,.34)),repeating-linear-gradient(0deg,rgba(255,255,255,.018) 0,rgba(255,255,255,.018) 2px,transparent 2px,transparent 4px);display:flex;align-items:center;justify-content:center;overflow:hidden}
-.cb-spine-title{display:none;writing-mode:vertical-rl;transform:rotate(180deg);font-family:var(--serif);font-size:.82rem;letter-spacing:.3em;text-transform:uppercase;color:var(--gold);white-space:nowrap;max-height:84%;overflow:hidden}
+.cb-spine{position:absolute;left:0;top:0;width:var(--t);height:100%;transform-origin:left center;transform:rotateY(-90deg);background-color:var(--board-deep,var(--board));background-image:linear-gradient(90deg,rgba(0,0,0,.30),rgba(255,255,255,.09) 42%,rgba(255,255,255,.15) 52%,rgba(0,0,0,.34)),repeating-linear-gradient(0deg,rgba(255,255,255,.018) 0,rgba(255,255,255,.018) 2px,transparent 2px,transparent 4px);display:flex;align-items:center;justify-content:center;overflow:hidden}
+.cb-spine-title{display:none;writing-mode:vertical-rl;transform:rotate(180deg);font-family:var(--serif);font-size:.82rem;letter-spacing:.3em;text-transform:uppercase;color:var(--board-accent,var(--gold));white-space:nowrap;max-height:84%;overflow:hidden}
 .cbook.cb-spinetitle .cb-spine-title{display:block}
 /* Page block faces: layered leaf lines (a fine 2px/1px rhythm plus a
    slower board-leaf rhythm) over a warm near-white, with the boards'
@@ -228,7 +240,13 @@ body.immersive .admin-side{top:0;height:100vh;height:100dvh}
 .cb-blockhead{position:absolute;left:0;top:calc(var(--sq) - var(--tb));width:calc(100% - var(--sq));height:var(--tb);transform-origin:50% 100%;transform:translateZ(calc(var(--t) - var(--boardt))) rotateX(90deg);background-color:var(--edge-a);background-image:linear-gradient(180deg,rgba(74,58,28,.28),rgba(74,58,28,0) 26%,rgba(74,58,28,0) 74%,rgba(74,58,28,.32)),repeating-linear-gradient(0deg,var(--edge-a) 0,var(--edge-a) 2px,var(--edge-b) 2px,var(--edge-b) 3px),repeating-linear-gradient(0deg,rgba(120,100,60,.07) 0,rgba(120,100,60,.07) 7px,rgba(120,100,60,0) 7px,rgba(120,100,60,0) 13px)}
 /* The block's top page is the title page itself, so the cover swing
    reveals exactly the page the open book will show. */
-.cb-toppage{position:absolute;left:0;top:var(--sq);width:calc(100% - var(--sq));height:calc(100% - 2 * var(--sq));transform:translateZ(calc(var(--t) - var(--boardt)));background:var(--paper)}
+.cb-toppage{position:absolute;left:0;top:var(--sq);width:calc(100% - var(--sq));height:calc(100% - 2 * var(--sq));transform:translateZ(calc(var(--t) - var(--boardt)));background:var(--paper);overflow:hidden}
+/* The top page renders in the settled spread's own layout context:
+   a full spread render (200% wide, sliced to the right half, the
+   flip-face trick) so the title page the swing reveals is laid out
+   exactly as the open book will show it — no reflow at the swap. */
+.cb-toppage .book-spread{position:absolute;top:0;bottom:0;width:200%;right:0}
+.cb-toppage .book-single{position:absolute;inset:0}
 .cb-toppage .book-page{height:100%}
 /* The front board and its hinge. The hinge wrapper sits in the front
    plane and turns at the groove line; the board's two faces are the
@@ -248,19 +266,22 @@ body.immersive .admin-side{top:0;height:100vh;height:100dvh}
 /* The board's printed design: tip-on photo and foil-toned type on the
    green linen (Framed), a smaller print under a larger title
    (Classic), or the photo itself under a scrim (Full-bleed). */
-.cb-cover{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;text-align:center;padding:8% 9% 7%;color:#f4efe3}
-.cb-cover .cover-kicker{color:var(--gold);margin-bottom:5%}
+.cb-cover{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;text-align:center;padding:8% 9% 7%;color:var(--board-ink,#f4efe3)}
+.cb-cover .cover-kicker{color:var(--board-accent,var(--gold));margin-bottom:5%}
 .cb-tipon{width:80%;flex:1 1 auto;min-height:0;display:flex}
 .cb-tipon img{width:100%;height:100%;object-fit:cover}
-.cb-cover h1{font-family:var(--serif);font-weight:600;font-size:clamp(1.7rem,6.2cqw,2.6rem);color:#f4efe3;margin-top:5%;line-height:1.05}
-.cb-meta{margin-top:3%;font-size:11px;letter-spacing:.22em;text-transform:uppercase;color:rgba(244,239,227,.78)}
+.cb-cover h1{font-family:var(--serif);font-weight:600;font-size:clamp(1.7rem,6.2cqw,2.6rem);color:var(--board-ink,#f4efe3);margin-top:5%;line-height:1.05}
+.cb-meta{margin-top:3%;font-size:11px;letter-spacing:.22em;text-transform:uppercase;color:var(--board-ink,#f4efe3);opacity:.78}
 .cb-cover .gold-rule{margin:4% auto}
-.cb-foot{margin-top:auto;font-size:10px;letter-spacing:.18em;text-transform:uppercase;color:rgba(244,239,227,.55)}
+.cb-foot{margin-top:auto;font-size:10px;letter-spacing:.18em;text-transform:uppercase;color:var(--board-ink,#f4efe3);opacity:.55}
 .cb-cover-classic .cb-tipon{width:64%;flex:0 0 auto;height:40%}
 .cb-cover-classic h1{font-size:clamp(2rem,7.6cqw,3.1rem);margin-top:7%}
 .cb-cover-bleed{position:absolute;inset:0;padding:0}
 .cb-cover-bleed .cover-bleed-text{color:#f4efe3}
 .cb-cover-bleed .cover-bleed-text h1{color:#f4efe3}
+.cb-cover-bleed .cover-kicker{color:var(--gold)}
+.cb-cover-bleed .cb-meta{color:#f4efe3}
+.cb-cover-bleed .cb-foot{color:#f4efe3}
 .cb-openrow{text-align:center;margin-top:38px}
 @media (max-width:640px){.cbook{--yaw:19deg}.cb-stage{perspective:1600px}}
 @media (prefers-reduced-motion:reduce){.cb-hinge,.cb-book,.cb-shadow{transition:none}}
@@ -704,6 +725,8 @@ body.admin-mode .app{max-width:none;padding:0}
 .bd-size-btn{display:flex;flex-direction:column;align-items:center;gap:6px;background:var(--frame);border:1px solid var(--paper-line);padding:8px 12px;cursor:pointer;border-radius:2px;color:var(--meta);font-size:.72rem;letter-spacing:.08em;text-transform:uppercase}
 .bd-size-btn:hover{border-color:var(--gold);color:var(--heading)}
 .bd-size-btn.active{border-color:var(--gold);box-shadow:inset 0 -2px 0 var(--gold);color:var(--heading)}
+.bd-color-btn{flex-direction:row;align-items:center;gap:8px}
+.bd-color-chip{display:inline-block;width:16px;height:16px;border-radius:2px;border:1px solid rgba(20,26,18,.28);box-shadow:inset 0 0 0 1px rgba(255,255,255,.14)}
 .bd-size-box{display:flex;align-items:center;justify-content:center;width:36px;height:28px}
 .bd-size-box i{display:block;background:var(--gold-deep);opacity:.45;border-radius:1px}
 .bd-size-btn.active .bd-size-box i{opacity:.9}
